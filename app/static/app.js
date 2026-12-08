@@ -206,6 +206,16 @@ $("#reaction-form").addEventListener("submit", async e => {
 });
 
 // ---------- questions & answers ----------
+const answerList = item => item.use_texts
+  ? h("ul", {}, h("li", {}, h("em", {}, "Random line from text responses")))
+  : h("ul", {}, item.answers.map(a => h("li", {}, a)));
+const readAnswers = id => $(id).value.split("\n").map(a => a.trim()).filter(Boolean);
+// The answers box is only needed when the "use text responses" switch is off.
+function syncUseTexts(prefix) {
+  const on = $(`#${prefix}-use-texts`).checked;
+  $(`#${prefix}-answers`).hidden = on;
+}
+for (const p of ["qa", "watch"]) $(`#${p}-use-texts`).addEventListener("change", () => syncUseTexts(p));
 let editingQA = null;
 function renderQA() {
   const ul = $("#qa"); ul.replaceChildren();
@@ -215,7 +225,7 @@ function renderQA() {
     ul.append(h("li", { class: item.id === editingQA ? "editing" : "" },
       h("div", { class: "qa-item" },
         h("div", { class: "q" }, item.question, h("span", { class: "tag" }, item.match)),
-        h("ul", {}, item.answers.map(a => h("li", {}, a)))),
+        answerList(item)),
       h("button", { class: "btn small", onclick: () => editQA(item) }, "Edit"),
       h("button", { class: "btn small danger", onclick: () => { if (editingQA === item.id) resetQAForm(); remove("qa", item.id); } }, "Delete")));
   }
@@ -224,11 +234,12 @@ function editQA(item) {
   editingQA = item.id;
   $("#qa-question").value = item.question; $("#qa-match").value = item.match;
   $("#qa-answers").value = item.answers.join("\n");
+  $("#qa-use-texts").checked = !!item.use_texts; syncUseTexts("qa");
   $("#qa-submit").textContent = "Save changes"; $("#qa-cancel").hidden = false;
   renderQA(); $("#qa-question").focus();
 }
 function resetQAForm() {
-  editingQA = null; $("#qa-form").reset();
+  editingQA = null; $("#qa-form").reset(); syncUseTexts("qa");
   $("#qa-submit").textContent = "Add question"; $("#qa-cancel").hidden = true;
   renderQA();
 }
@@ -236,7 +247,7 @@ $("#qa-cancel").addEventListener("click", resetQAForm);
 $("#qa-form").addEventListener("submit", async e => {
   e.preventDefault();
   const body = { question: $("#qa-question").value, match: $("#qa-match").value,
-    answers: $("#qa-answers").value.split("\n").map(a => a.trim()).filter(Boolean) };
+    answers: readAnswers("#qa-answers"), use_texts: $("#qa-use-texts").checked };
   try {
     if (editingQA) {
       const saved = await api("PUT", `/api/qa/${editingQA}`, body);
@@ -257,7 +268,7 @@ function renderWatches() {
     ul.append(h("li", { class: item.id === editingWatch ? "editing" : "" },
       h("div", { class: "qa-item" },
         h("div", { class: "q" }, item.label || who, item.label ? h("span", { class: "tag" }, who) : null),
-        h("ul", {}, item.answers.map(a => h("li", {}, a)))),
+        answerList(item)),
       h("button", { class: "btn small", onclick: () => editWatch(item) }, "Edit"),
       h("button", { class: "btn small danger", onclick: () => { if (editingWatch === item.id) resetWatchForm(); remove("watches", item.id); } }, "Delete")));
   }
@@ -266,11 +277,12 @@ function editWatch(item) {
   editingWatch = item.id;
   $("#watch-user").value = item.user_id; $("#watch-label").value = item.label || "";
   $("#watch-answers").value = item.answers.join("\n");
+  $("#watch-use-texts").checked = !!item.use_texts; syncUseTexts("watch");
   $("#watch-submit").textContent = "Save changes"; $("#watch-cancel").hidden = false;
   renderWatches(); $("#watch-user").focus();
 }
 function resetWatchForm() {
-  editingWatch = null; $("#watch-form").reset();
+  editingWatch = null; $("#watch-form").reset(); syncUseTexts("watch");
   $("#watch-submit").textContent = "Add person"; $("#watch-cancel").hidden = true;
   renderWatches();
 }
@@ -278,7 +290,7 @@ $("#watch-cancel").addEventListener("click", resetWatchForm);
 $("#watch-form").addEventListener("submit", async e => {
   e.preventDefault();
   const body = { user_id: $("#watch-user").value.trim(), label: $("#watch-label").value.trim(),
-    answers: $("#watch-answers").value.split("\n").map(a => a.trim()).filter(Boolean) };
+    answers: readAnswers("#watch-answers"), use_texts: $("#watch-use-texts").checked };
   try {
     if (editingWatch) {
       const saved = await api("PUT", `/api/watches/${editingWatch}`, body);
@@ -324,7 +336,11 @@ function renderBots() {
       b.name, h("span", { class: "dot " + cls, "aria-hidden": "true" })));
   }
   nav.append(h("button", { class: "pivot-add", onclick: openAdd }, "+ add bot"));
-  nav.querySelector(".active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  // Keep the active tab visible by scrolling only the tab strip sideways. scrollIntoView() here also
+  // scrolled the whole page back up to the header on every 5-second status poll.
+  const act = nav.querySelector(".active");
+  if (act && (act.offsetLeft < nav.scrollLeft || act.offsetLeft + act.offsetWidth > nav.scrollLeft + nav.clientWidth))
+    nav.scrollLeft = Math.max(0, act.offsetLeft - 12);
   const none = !bots.length;
   $("#empty").hidden = !none; $("#main").hidden = none; $("#bot-actions").hidden = none;
   const b = current();
@@ -371,6 +387,7 @@ async function selectBot(id) {
   $("#channel-list").replaceChildren(); $("#server-emojis").replaceChildren(); $("#server-emojis-box").hidden = true;
   $("#trigger-channel").value = "";
   for (const f of ["#qa-form", "#watch-form", "#text-form", "#image-form", "#reaction-form"]) $(f).reset();
+  syncUseTexts("qa"); syncUseTexts("watch");
   $("#qa-submit").textContent = "Add question"; $("#qa-cancel").hidden = true;
   $("#watch-submit").textContent = "Add person"; $("#watch-cancel").hidden = true;
   renderBots();

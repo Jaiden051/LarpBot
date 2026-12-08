@@ -198,7 +198,8 @@
           <input id="qa-question" class="grow" maxlength="500" placeholder="Question, e.g. what's your favorite food" aria-label="Question" required>
           <select id="qa-match" aria-label="Match"><option value="contains">Contains</option><option value="exact">Exact</option></select>
         </div>
-        <textarea id="qa-answers" rows="3" placeholder="One answer per line. The bot picks one at random." aria-label="Answers" required></textarea>
+        <label class="check use-texts"><input type="checkbox" id="qa-use-texts"><span>Reply with a random line from the text responses list instead of custom answers</span></label>
+        <textarea id="qa-answers" rows="3" placeholder="One answer per line. The bot picks one at random." aria-label="Answers"></textarea>
         <div class="row"><button id="qa-submit" class="btn primary">Add question</button>
           <button type="button" id="qa-cancel" class="btn" hidden>Cancel</button></div>
       </form>
@@ -212,7 +213,8 @@
           <input id="watch-user" class="grow" maxlength="22" placeholder="User ID, or * for anyone" aria-label="User ID" required>
           <input id="watch-label" class="grow" maxlength="100" placeholder="Label (optional, e.g. their name)" aria-label="Label">
         </div>
-        <textarea id="watch-answers" rows="3" placeholder="One answer per line, e.g. {target} is sleeping, leave them alone" aria-label="Answers" required></textarea>
+        <label class="check use-texts"><input type="checkbox" id="watch-use-texts"><span>Reply with a random line from the text responses list instead of custom answers</span></label>
+        <textarea id="watch-answers" rows="3" placeholder="One answer per line, e.g. {target} is sleeping, leave them alone" aria-label="Answers"></textarea>
         <div class="row"><button id="watch-submit" class="btn primary">Add person</button>
           <button type="button" id="watch-cancel" class="btn" hidden>Cancel</button></div>
       </form>

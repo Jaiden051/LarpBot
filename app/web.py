@@ -9,7 +9,7 @@ import discord
 from fastapi import APIRouter, Depends, FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from . import config
 from .manager import BotManager, BotRuntime
@@ -92,7 +92,8 @@ class ReactionItem(BaseModel):
 class QAItem(BaseModel):
     question: str = Field(min_length=1, max_length=500)
     match: Literal["contains", "exact"] = "contains"
-    answers: list[str] = Field(min_length=1, max_length=50)
+    answers: list[str] = Field(default_factory=list, max_length=50)
+    use_texts: bool = False    # reply with a random entry from the text responses list instead
 
     @field_validator("question")
     @classmethod
@@ -106,17 +107,22 @@ class QAItem(BaseModel):
     @classmethod
     def _a(cls, v: list[str]) -> list[str]:
         out = [a.strip() for a in v if a.strip()]
-        if not out:
-            raise ValueError("Add at least one answer")
         if any(len(a) > 2000 for a in out):
             raise ValueError("Answers must be 2000 characters or fewer")
         return out
+
+    @model_validator(mode="after")
+    def _need_answers(self):
+        if not self.use_texts and not self.answers:
+            raise ValueError("Add at least one answer, or turn on the random text responses option")
+        return self
 
 
 class WatchItem(BaseModel):
     user_id: str
     label: str = Field("", max_length=100)
-    answers: list[str] = Field(min_length=1, max_length=50)
+    answers: list[str] = Field(default_factory=list, max_length=50)
+    use_texts: bool = False
 
     @field_validator("user_id")
     @classmethod
@@ -127,6 +133,12 @@ class WatchItem(BaseModel):
         return v
 
     _answers = field_validator("answers")(QAItem._a.__func__)
+
+    @model_validator(mode="after")
+    def _need_answers(self):
+        if not self.use_texts and not self.answers:
+            raise ValueError("Add at least one answer, or turn on the random text responses option")
+        return self
 
 
 class TriggerRequest(BaseModel):
