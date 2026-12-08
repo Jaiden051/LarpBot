@@ -158,6 +158,7 @@ h2 .btn { margin-left: auto; }
 .list li.editing { background: color-mix(in srgb, var(--accent) 30%, var(--surface)); }
 .list li.empty { background: none; padding-left: 0; }
 .empty { color: var(--muted); font-size: 14px; padding: 8px 0; }
+.qa-form .use-texts { flex-direction: row; justify-content: flex-start; margin-bottom: 8px; }
 .qa-form textarea { margin-bottom: 10px; font-family: inherit; font-size: 16px; }
 .qa-item { flex: 1 1 220px; min-width: 0; }
 .qa-item .q { font-weight: 600; overflow-wrap: anywhere; }

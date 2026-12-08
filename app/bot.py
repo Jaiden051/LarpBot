@@ -32,6 +32,15 @@ def qa_matches(item: dict, content: str) -> bool:
     return re.search(r"(?<!\w)" + re.escape(q) + r"(?!\w)", content) is not None
 
 
+def pick_answer(item: dict, s: dict) -> str | None:
+    """A random answer for a Q&A or watch entry: its own answers, or the text responses list."""
+    if item.get("use_texts"):
+        pool = [t["text"] for t in s["texts"]]
+    else:
+        pool = item.get("answers") or []
+    return random.choice(pool) if pool else None
+
+
 def where(channel) -> tuple[str, str]:
     name = getattr(channel, "name", None) or str(getattr(channel, "id", "?"))
     guild = getattr(getattr(channel, "guild", None), "name", "") or ""
@@ -162,7 +171,9 @@ class LarpBot(discord.Client):
         uid = message.author.id
         if not self.direct_cooldown_ok(s, uid):
             return
-        answer = random.choice(item["answers"])
+        answer = pick_answer(item, s)
+        if answer is None:
+            return
         answer = answer.replace("{user}", message.author.display_name)
         answer = answer.replace("{channel}", getattr(message.channel, "name", ""))
         chan, guild = where(message.channel)
@@ -198,7 +209,9 @@ class LarpBot(discord.Client):
         uid = message.author.id
         if not self.direct_cooldown_ok(s, uid):
             return
-        answer = random.choice(item["answers"])
+        answer = pick_answer(item, s)
+        if answer is None:
+            return
         answer = (answer.replace("{target}", target.display_name)
                         .replace("{user}", message.author.display_name)
                         .replace("{channel}", getattr(message.channel, "name", "")))
