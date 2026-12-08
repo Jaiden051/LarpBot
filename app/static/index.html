@@ -3,205 +3,234 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#1d1d1d">
   <title>LarpBot dashboard</title>
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-<header class="topbar">
-  <div class="brand">
-    <img id="avatar" alt="" hidden>
-    <div>
-      <h1><span class="logo">LarpBot</span> <span id="bot-title" class="bot-title"></span></h1>
-      <div class="status"><span id="status-dot" class="dot"></span><span id="status-text">Loading…</span></div>
+<header class="top">
+  <div class="brandline">
+    <span class="appname">LARPBOT</span>
+    <span class="status"><span id="status-dot" class="dot"></span><span id="status-text">Loading…</span></span>
+  </div>
+  <div class="top-row">
+    <nav class="pivot" id="bot-tabs" aria-label="Bots"></nav>
+    <div class="actions" id="bot-actions">
+      <button id="bot-start" class="btn">start</button>
+      <button id="bot-stop" class="btn">stop</button>
+      <button id="bot-restart" class="btn">restart</button>
+      <a id="bot-invite" class="btn" target="_blank" rel="noopener noreferrer" hidden>invite</a>
+      <button id="bot-edit" class="btn">name &amp; token</button>
+      <button id="bot-delete" class="btn danger">delete</button>
     </div>
   </div>
-  <label class="master" id="master-wrap">
-    <span>Random behavior</span>
-    <input type="checkbox" id="enabled" class="switch">
-  </label>
 </header>
-
-<nav class="bot-tabs" id="bot-tabs"></nav>
 
 <div id="pw-banner" class="banner warn" hidden>No dashboard password is set. Anyone who can open this page can see and control your bots. Set <code>DASHBOARD_PASSWORD</code> in <code>.env</code> and restart.</div>
 <div id="banner" class="banner" hidden></div>
 
 <section id="empty" class="empty-state" hidden>
-  <h2>No bots yet</h2>
+  <h2>no bots yet</h2>
   <p>Add your first bot: give it a name and paste its token from the Discord Developer Portal.</p>
-  <button class="btn primary add-bot">Add a bot</button>
+  <button class="btn primary add-bot">add a bot</button>
 </section>
 
-<main class="grid" id="main">
-  <section class="card wide bot-card">
-    <h2>This bot</h2>
-    <div class="bot-row">
-      <div class="bot-facts">
-        <div><span class="muted">Name</span> <strong id="bot-name"></strong></div>
-        <div><span class="muted">Token</span> <span id="bot-token"></span></div>
-        <div><span class="muted">Discord account</span> <span id="bot-user">—</span></div>
+<main id="main" class="page">
+  <section class="tiles" aria-label="Overview">
+    <div class="tile wide t-status" id="tile-status">
+      <div class="who">
+        <span class="avatar"><img id="avatar" alt="" hidden><span id="avatar-initial"></span></span>
+        <div class="who-text">
+          <div id="bot-name" class="t-name"></div>
+          <div id="bot-user" class="t-sub">—</div>
+        </div>
+      </div>
+      <div class="t-foot">
+        <span><span id="bot-servers"></span> <span id="bot-token" class="t-token"></span></span>
+        <strong id="bot-state"></strong>
+      </div>
+    </div>
+    <label class="tile t-master" id="master-wrap" title="Turn random replies, images and reactions on or off for this bot">
+      <input type="checkbox" id="enabled">
+      <span class="big on-text">on</span><span class="big off-text">off</span>
+      <span class="t-label">random behavior</span>
+    </label>
+    <div class="tile t-teal"><span class="big"><span data-show="text_chance">0</span><small>%</small></span><span class="t-label">text reply</span></div>
+    <div class="tile t-orange"><span class="big"><span data-show="image_chance">0</span><small>%</small></span><span class="t-label">image / gif</span></div>
+    <div class="tile t-green"><span class="big"><span data-show="reaction_chance">0</span><small>%</small></span><span class="t-label">reaction</span></div>
+    <div class="tile wide t-violet">
+      <span class="t-label strong">latest activity</span>
+      <span id="latest" class="t-latest">Nothing yet</span>
+      <span id="latest-when" class="t-sub"></span>
+    </div>
+    <button class="tile t-count" data-pane="texts" style="--c: var(--teal)"><span class="big" data-count="texts">0</span><span class="t-label">texts</span></button>
+    <button class="tile t-count" data-pane="images" style="--c: var(--orange)"><span class="big" data-count="images">0</span><span class="t-label">images &amp; gifs</span></button>
+    <button class="tile t-count" data-pane="reactions" style="--c: var(--green)"><span class="big" data-count="reactions">0</span><span class="t-label">reactions</span></button>
+    <button class="tile t-count" data-pane="qa" style="--c: var(--magenta)"><span class="big" data-count="qa">0</span><span class="t-label">questions</span></button>
+    <button class="tile t-count" data-pane="watches" style="--c: var(--violet)"><span class="big" data-count="watches">0</span><span class="t-label">watched pings</span></button>
+    <div class="tile wide t-steel t-split">
+      <div><span class="big"><span data-show="global_cooldown">0</span><small>s</small></span><span class="t-label">global cooldown</span></div>
+      <div class="right"><span class="big"><span data-show="channel_cooldown">0</span><small>s</small></span><span class="t-label">per channel</span></div>
+    </div>
+  </section>
+
+  <div class="hub">
+    <section class="panel">
+      <h2>probabilities</h2>
+      <p class="hint">Chance per incoming message, rolled independently.</p>
+      <div class="slider-row"><label for="text_chance">text reply</label>
+        <input id="text_chance" type="range" min="0" max="100" step="0.5" data-key="text_chance" class="setting">
+        <span class="numwrap"><input type="number" min="0" max="100" step="0.5" data-key="text_chance" class="setting num" aria-label="Text reply percent"><span>%</span></span></div>
+      <div class="slider-row"><label for="image_chance">image / gif</label>
+        <input id="image_chance" type="range" min="0" max="100" step="0.5" data-key="image_chance" class="setting">
+        <span class="numwrap"><input type="number" min="0" max="100" step="0.5" data-key="image_chance" class="setting num" aria-label="Image percent"><span>%</span></span></div>
+      <div class="slider-row"><label for="reaction_chance">reaction</label>
+        <input id="reaction_chance" type="range" min="0" max="100" step="0.5" data-key="reaction_chance" class="setting">
+        <span class="numwrap"><input type="number" min="0" max="100" step="0.5" data-key="reaction_chance" class="setting num" aria-label="Reaction percent"><span>%</span></span></div>
+    </section>
+
+    <section class="panel">
+      <h2>behavior</h2>
+      <div class="field-row"><label for="global_cooldown">global cooldown</label>
+        <span class="numwrap"><input id="global_cooldown" type="number" min="0" max="86400" data-key="global_cooldown" class="setting num"><span>sec</span></span></div>
+      <div class="field-row"><label for="channel_cooldown">per-channel cooldown</label>
+        <span class="numwrap"><input id="channel_cooldown" type="number" min="0" max="86400" data-key="channel_cooldown" class="setting num"><span>sec</span></span></div>
+      <label class="check"><input type="checkbox" data-key="cooldown_reactions" class="setting"> Cooldowns also limit reactions</label>
+      <label class="check"><input type="checkbox" data-key="ignore_bots" class="setting"> Ignore other bots and webhooks</label>
+      <label class="check"><input type="checkbox" data-key="reply_to_message" class="setting"> Send as a reply to the triggering message</label>
+    </section>
+
+    <section class="panel">
+      <h2>pings &amp; questions</h2>
+      <p class="hint">These always answer, skipping the probabilities and normal cooldowns. They still obey the master switch, channel lists and “ignore bots”. A matching question wins over a ping.</p>
+      <label class="check"><input type="checkbox" data-key="qa_enabled" class="setting"> Answer saved questions</label>
+      <label class="check"><input type="checkbox" data-key="watch_enabled" class="setting"> Reply when a watched person is pinged</label>
+      <label class="check"><input type="checkbox" data-key="mention_enabled" class="setting"> Reply when the bot is mentioned</label>
+      <div class="field-row"><label for="mention_action">reply with</label>
+        <select id="mention_action" data-key="mention_action" class="setting">
+          <option value="random">Text or image (random)</option>
+          <option value="text">Text</option>
+          <option value="image">Image / GIF</option>
+          <option value="both">Text + image</option>
+        </select></div>
+      <label class="check"><input type="checkbox" data-key="mention_react" class="setting"> Also react with a random emoji</label>
+      <div class="field-row"><label for="direct_cooldown">cooldown per user</label>
+        <span class="numwrap"><input id="direct_cooldown" type="number" min="0" max="86400" data-key="direct_cooldown" class="setting num"><span>sec</span></span></div>
+    </section>
+
+    <section class="panel">
+      <h2>channels</h2>
+      <p class="hint">One channel ID per line (or comma separated). An empty allowlist means every channel. The blocklist always wins. Threads follow their parent channel.</p>
+      <div class="two-col">
+        <label class="stack"><span class="caps">allowlist</span><textarea id="allowed_channels" rows="4" placeholder="123456789012345678"></textarea></label>
+        <label class="stack"><span class="caps">blocklist</span><textarea id="blocked_channels" rows="4" placeholder="123456789012345678"></textarea></label>
       </div>
       <div class="row wrap">
-        <button id="bot-start" class="btn primary">Start</button>
-        <button id="bot-stop" class="btn">Stop</button>
-        <button id="bot-restart" class="btn">Restart</button>
-        <a id="bot-invite" class="btn" target="_blank" rel="noopener noreferrer" hidden>Invite to a server</a>
-        <button id="bot-edit" class="btn">Name & token…</button>
-        <button id="bot-delete" class="btn danger">Delete bot</button>
+        <button id="save-channels" class="btn primary">save channels</button>
+        <select id="channel-picker" class="grow" aria-label="Copy a channel ID"><option value="">Pick a channel to copy its ID…</option></select>
       </div>
-    </div>
-  </section>
+    </section>
 
-  <section class="card">
-    <h2>Probabilities</h2>
-    <p class="hint">Chance per incoming message, rolled independently.</p>
-    <div class="slider-row"><label for="text_chance">Text reply</label>
-      <input type="range" min="0" max="100" step="0.5" data-key="text_chance" class="setting">
-      <input type="number" min="0" max="100" step="0.5" data-key="text_chance" class="setting num"><span>%</span></div>
-    <div class="slider-row"><label for="image_chance">Image / GIF</label>
-      <input type="range" min="0" max="100" step="0.5" data-key="image_chance" class="setting">
-      <input type="number" min="0" max="100" step="0.5" data-key="image_chance" class="setting num"><span>%</span></div>
-    <div class="slider-row"><label for="reaction_chance">Reaction</label>
-      <input type="range" min="0" max="100" step="0.5" data-key="reaction_chance" class="setting">
-      <input type="number" min="0" max="100" step="0.5" data-key="reaction_chance" class="setting num"><span>%</span></div>
-  </section>
-
-  <section class="card">
-    <h2>Cooldowns & safeguards</h2>
-    <div class="field-row"><label>Global cooldown</label>
-      <input type="number" min="0" max="86400" data-key="global_cooldown" class="setting num"><span>sec</span></div>
-    <div class="field-row"><label>Per-channel cooldown</label>
-      <input type="number" min="0" max="86400" data-key="channel_cooldown" class="setting num"><span>sec</span></div>
-    <label class="check"><input type="checkbox" data-key="cooldown_reactions" class="setting"> Cooldowns also limit reactions</label>
-    <label class="check"><input type="checkbox" data-key="ignore_bots" class="setting"> Ignore other bots and webhooks</label>
-    <label class="check"><input type="checkbox" data-key="reply_to_message" class="setting"> Send as a reply to the triggering message</label>
-  </section>
-
-  <section class="card">
-    <h2>Pings & questions</h2>
-    <p class="hint">These always answer, skipping the probabilities and normal cooldowns. They still obey the master switch, channel lists and “ignore bots”. A matching question wins over a ping.</p>
-    <label class="check"><input type="checkbox" data-key="qa_enabled" class="setting"> Answer saved questions (below)</label>
-    <label class="check"><input type="checkbox" data-key="watch_enabled" class="setting"> Reply when a watched person is pinged (below)</label>
-    <label class="check"><input type="checkbox" data-key="mention_enabled" class="setting"> Reply when the bot is mentioned</label>
-    <div class="field-row"><label>Reply with</label>
-      <select data-key="mention_action" class="setting span2">
-        <option value="random">Text or image (random)</option>
-        <option value="text">Text</option>
-        <option value="image">Image / GIF</option>
-        <option value="both">Text + image</option>
-      </select></div>
-    <label class="check"><input type="checkbox" data-key="mention_react" class="setting"> Also react with a random emoji</label>
-    <div class="field-row"><label>Cooldown per user</label>
-      <input type="number" min="0" max="86400" data-key="direct_cooldown" class="setting num"><span>sec</span></div>
-  </section>
-
-  <section class="card">
-    <h2>Mirror reactions</h2>
-    <p class="hint">Whenever one of these users reacts to a message, the bot adds the same reaction. Obeys the master switch and channel lists. Poll votes can't be copied: Discord doesn't let bots vote in polls.</p>
-    <label class="check"><input type="checkbox" data-key="mirror_enabled" class="setting"> Copy these users' reactions</label>
-    <label class="check"><input type="checkbox" data-key="mirror_removals" class="setting"> Remove the bot's reaction when they remove theirs</label>
-    <label>User IDs (one per line; right-click a user → Copy User ID)</label>
-    <textarea id="mirror_user_ids" rows="3" placeholder="123456789012345678"></textarea>
-    <div class="row" style="margin-top:10px"><button id="save-mirror" class="btn primary">Save users</button></div>
-  </section>
-
-  <section class="card">
-    <h2>Channels</h2>
-    <p class="hint">One channel ID per line (or comma separated). Empty allowlist means every channel. The blocklist always wins. Threads follow their parent channel.</p>
-    <div class="two-col">
-      <div><label>Allowlist</label><textarea id="allowed_channels" rows="5" placeholder="123456789012345678"></textarea></div>
-      <div><label>Blocklist</label><textarea id="blocked_channels" rows="5" placeholder="123456789012345678"></textarea></div>
-    </div>
-    <div class="row">
-      <button id="save-channels" class="btn primary">Save channels</button>
-      <select id="channel-picker" class="grow"><option value="">Pick a channel to copy its ID…</option></select>
-    </div>
-  </section>
-
-  <section class="card">
-    <h2>Test / trigger now</h2>
-    <p class="hint">Forces an action immediately, ignoring probabilities and cooldowns.</p>
-    <div class="row">
-      <input id="trigger-channel" list="channel-list" class="grow" placeholder="Channel ID">
-      <datalist id="channel-list"></datalist>
-    </div>
-    <div class="row wrap">
-      <button class="btn trigger" data-action="text">Send text</button>
-      <button class="btn trigger" data-action="image">Send image</button>
-      <button class="btn trigger" data-action="both">Text + image</button>
-      <button class="btn trigger" data-action="reaction">React to last message</button>
-    </div>
-  </section>
-
-  <section class="card wide">
-    <h2>Text responses <span class="count" id="texts-count"></span></h2>
-    <p class="hint">Use <code>{user}</code> for the author's name and <code>{channel}</code> for the channel name.</p>
-    <form id="text-form" class="row">
-      <input id="text-input" class="grow" maxlength="2000" placeholder="Add a response…" required>
-      <button class="btn primary">Add</button>
-    </form>
-    <ul id="texts" class="list"></ul>
-  </section>
-
-  <section class="card wide">
-    <h2>Questions & answers <span class="count" id="qa-count"></span></h2>
-    <p class="hint">When a message matches a question, the bot replies with one of its answers at random. Matching ignores case and punctuation at the ends. “Contains” matches whole words anywhere in the message; “Exact” needs the whole message to match. <code>{user}</code> and <code>{channel}</code> work in answers.</p>
-    <form id="qa-form" class="qa-form">
+    <section class="panel">
+      <h2>test now</h2>
+      <p class="hint">Forces an action immediately, ignoring probabilities and cooldowns.</p>
       <div class="row">
-        <input id="qa-question" class="grow" maxlength="500" placeholder="Question, e.g. what's your favorite food" required>
-        <select id="qa-match"><option value="contains">Contains</option><option value="exact">Exact</option></select>
+        <input id="trigger-channel" list="channel-list" class="grow" placeholder="Channel ID" aria-label="Channel ID">
+        <datalist id="channel-list"></datalist>
       </div>
-      <textarea id="qa-answers" rows="3" placeholder="One answer per line. The bot picks one at random." required></textarea>
-      <div class="row"><button id="qa-submit" class="btn primary">Add question</button>
-        <button type="button" id="qa-cancel" class="btn" hidden>Cancel</button></div>
-    </form>
-    <ul id="qa" class="list"></ul>
-  </section>
-
-  <section class="card wide">
-    <h2>When someone else is pinged <span class="count" id="watches-count"></span></h2>
-    <p class="hint">When a message @mentions one of these people, the bot replies with one of the answers at random. Replying to their message doesn't count, only a typed @mention does. Use <code>*</code> as the user ID to cover anyone without their own entry. <code>{target}</code> is the pinged person's name, <code>{user}</code> the person who pinged.</p>
-    <form id="watch-form" class="qa-form">
-      <div class="row">
-        <input id="watch-user" class="grow" maxlength="22" placeholder="User ID, or * for anyone" required>
-        <input id="watch-label" class="grow" maxlength="100" placeholder="Label (optional, e.g. their name)">
+      <div class="btn-grid">
+        <button class="btn trigger" data-action="text">send text</button>
+        <button class="btn trigger" data-action="image">send image</button>
+        <button class="btn trigger" data-action="both">text + image</button>
+        <button class="btn trigger" data-action="reaction">react to last</button>
       </div>
-      <textarea id="watch-answers" rows="3" placeholder="One answer per line, e.g. {target} is sleeping, leave them alone" required></textarea>
-      <div class="row"><button id="watch-submit" class="btn primary">Add person</button>
-        <button type="button" id="watch-cancel" class="btn" hidden>Cancel</button></div>
-    </form>
-    <ul id="watches" class="list"></ul>
+    </section>
+  </div>
+
+  <section class="lists" aria-label="Responses">
+    <nav class="subpivot" id="subpivot" aria-label="Response lists">
+      <button data-pane="texts">text responses <span class="count" id="texts-count"></span></button>
+      <button data-pane="images">images <span class="count" id="images-count"></span></button>
+      <button data-pane="reactions">reactions <span class="count" id="reactions-count"></span></button>
+      <button data-pane="qa">q&amp;a <span class="count" id="qa-count"></span></button>
+      <button data-pane="watches">when someone's pinged <span class="count" id="watches-count"></span></button>
+      <button data-pane="mirror">mirror reactions</button>
+    </nav>
+
+    <div class="pane" id="pane-texts">
+      <p class="hint">Use <code>{user}</code> for the author's name and <code>{channel}</code> for the channel name.</p>
+      <form id="text-form" class="addbar">
+        <input id="text-input" maxlength="2000" placeholder="add a response…" aria-label="New response" required>
+        <button class="btn primary">add</button>
+      </form>
+      <ul id="texts" class="list grid-list"></ul>
+    </div>
+
+    <div class="pane" id="pane-images" hidden>
+      <form id="image-form" class="addbar">
+        <input id="image-input" type="url" placeholder="https://media.tenor.com/….gif" aria-label="Image URL" required>
+        <button class="btn primary">add url</button>
+      </form>
+      <label id="dropzone" class="dropzone">
+        <input type="file" id="image-file" accept=".png,.jpg,.jpeg,.gif,.webp" multiple hidden>
+        Drop images here or tap to upload (PNG, JPG, GIF, WEBP, up to 10 MB)
+      </label>
+      <div id="images" class="gallery"></div>
+    </div>
+
+    <div class="pane" id="pane-reactions" hidden>
+      <p class="hint">Standard emoji like 😂, or custom ones as <code>&lt;:name:id&gt;</code> (<code>&lt;a:name:id&gt;</code> if animated).</p>
+      <form id="reaction-form" class="addbar">
+        <input id="reaction-input" maxlength="100" placeholder="🔥" aria-label="New reaction" required>
+        <button class="btn primary">add</button>
+      </form>
+      <div id="reactions" class="chips"></div>
+      <details id="server-emojis-box" hidden>
+        <summary>server emojis (tap to add)</summary>
+        <div id="server-emojis" class="chips"></div>
+      </details>
+    </div>
+
+    <div class="pane" id="pane-qa" hidden>
+      <p class="hint">When a message matches a question, the bot replies with one of its answers at random. Matching ignores case and punctuation at the ends. “Contains” matches whole words anywhere in the message; “Exact” needs the whole message to match. <code>{user}</code> and <code>{channel}</code> work in answers.</p>
+      <form id="qa-form" class="qa-form">
+        <div class="row wrap">
+          <input id="qa-question" class="grow" maxlength="500" placeholder="Question, e.g. what's your favorite food" aria-label="Question" required>
+          <select id="qa-match" aria-label="Match"><option value="contains">Contains</option><option value="exact">Exact</option></select>
+        </div>
+        <textarea id="qa-answers" rows="3" placeholder="One answer per line. The bot picks one at random." aria-label="Answers" required></textarea>
+        <div class="row"><button id="qa-submit" class="btn primary">Add question</button>
+          <button type="button" id="qa-cancel" class="btn" hidden>Cancel</button></div>
+      </form>
+      <ul id="qa" class="list"></ul>
+    </div>
+
+    <div class="pane" id="pane-watches" hidden>
+      <p class="hint">When a message @mentions one of these people, the bot replies with one of the answers at random. Replying to their message doesn't count, only a typed @mention does. Use <code>*</code> as the user ID to cover anyone without their own entry. <code>{target}</code> is the pinged person's name, <code>{user}</code> the person who pinged.</p>
+      <form id="watch-form" class="qa-form">
+        <div class="row wrap">
+          <input id="watch-user" class="grow" maxlength="22" placeholder="User ID, or * for anyone" aria-label="User ID" required>
+          <input id="watch-label" class="grow" maxlength="100" placeholder="Label (optional, e.g. their name)" aria-label="Label">
+        </div>
+        <textarea id="watch-answers" rows="3" placeholder="One answer per line, e.g. {target} is sleeping, leave them alone" aria-label="Answers" required></textarea>
+        <div class="row"><button id="watch-submit" class="btn primary">Add person</button>
+          <button type="button" id="watch-cancel" class="btn" hidden>Cancel</button></div>
+      </form>
+      <ul id="watches" class="list"></ul>
+    </div>
+
+    <div class="pane" id="pane-mirror" hidden>
+      <p class="hint">Whenever one of these users reacts to a message, the bot adds the same reaction. Obeys the master switch and channel lists. Poll votes can't be copied: Discord doesn't let bots vote in polls.</p>
+      <label class="check"><input type="checkbox" data-key="mirror_enabled" class="setting"> Copy these users' reactions</label>
+      <label class="check"><input type="checkbox" data-key="mirror_removals" class="setting"> Remove the bot's reaction when they remove theirs</label>
+      <label class="stack"><span>User IDs, one per line (right-click a user → Copy User ID)</span>
+        <textarea id="mirror_user_ids" rows="3" placeholder="123456789012345678"></textarea></label>
+      <div class="row"><button id="save-mirror" class="btn primary">save users</button></div>
+    </div>
   </section>
 
-  <section class="card wide">
-    <h2>Images & GIFs <span class="count" id="images-count"></span></h2>
-    <form id="image-form" class="row">
-      <input id="image-input" class="grow" type="url" placeholder="https://media.tenor.com/….gif" required>
-      <button class="btn primary">Add URL</button>
-    </form>
-    <label id="dropzone" class="dropzone">
-      <input type="file" id="image-file" accept=".png,.jpg,.jpeg,.gif,.webp" multiple hidden>
-      Drop images here or click to upload (PNG, JPG, GIF, WEBP, up to 10 MB)
-    </label>
-    <div id="images" class="gallery"></div>
-  </section>
-
-  <section class="card">
-    <h2>Reactions <span class="count" id="reactions-count"></span></h2>
-    <p class="hint">Standard emoji like 😂, or custom ones as <code>&lt;:name:id&gt;</code> (<code>&lt;a:name:id&gt;</code> if animated).</p>
-    <form id="reaction-form" class="row">
-      <input id="reaction-input" class="grow" maxlength="100" placeholder="🔥" required>
-      <button class="btn primary">Add</button>
-    </form>
-    <div id="reactions" class="chips"></div>
-    <details id="server-emojis-box" hidden>
-      <summary>Server emojis (click to add)</summary>
-      <div id="server-emojis" class="chips"></div>
-    </details>
-  </section>
-
-  <section class="card">
-    <h2>Recent activity <button id="clear-activity" class="btn small ghost">Clear</button></h2>
+  <section class="panel activity-panel">
+    <h2>activity <button id="clear-activity" class="btn small">clear</button></h2>
     <ul id="activity" class="activity"></ul>
   </section>
 </main>

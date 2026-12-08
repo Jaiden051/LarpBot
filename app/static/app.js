@@ -52,9 +52,34 @@ function emojiNode(value) {
 
 // ---------- settings ----------
 async function patch(changes, quiet = false) {
-  try { settings = await api("PATCH", "/api/settings", changes); if (!quiet) toast("Saved"); }
+  try { settings = await api("PATCH", "/api/settings", changes); renderTiles(); if (!quiet) toast("Saved"); }
   catch (e) { fail(e); renderSettings(); }
 }
+
+// ---------- live tiles ----------
+const fmtNum = v => (v === undefined || v === null || v === "") ? "–" : String(+v);
+function renderTiles() {
+  if (!settings) return;
+  for (const el of $$("[data-show]")) el.textContent = fmtNum(settings[el.dataset.show]);
+  for (const el of $$("[data-count]")) el.textContent = (settings[el.dataset.count] || []).length;
+}
+
+// ---------- sub-pivot (response lists) ----------
+function showPane(name) {
+  if (!$(`#pane-${name}`)) name = "texts";
+  localStorage.setItem("larpbot.pane", name);
+  for (const b of $$("#subpivot button")) {
+    const on = b.dataset.pane === name;
+    b.classList.toggle("active", on); b.setAttribute("aria-pressed", on);
+  }
+  for (const p of $$(".pane")) p.hidden = p.id !== `pane-${name}`;
+}
+for (const b of $$("#subpivot button")) b.addEventListener("click", () => showPane(b.dataset.pane));
+for (const t of $$(".t-count")) t.addEventListener("click", () => {
+  showPane(t.dataset.pane);
+  $("#subpivot").scrollIntoView({ behavior: "smooth", block: "start" });
+});
+showPane(localStorage.getItem("larpbot.pane") || "texts");
 
 function renderSettings() {
   $("#enabled").checked = settings.enabled;
@@ -66,6 +91,7 @@ function renderSettings() {
   $("#blocked_channels").value = settings.blocked_channels.join("\n");
   $("#mirror_user_ids").value = settings.mirror_user_ids.join("\n");
   renderTexts(); renderImages(); renderReactions(); renderQA(); renderWatches();
+  renderTiles();
 }
 
 const debouncers = {};
@@ -75,6 +101,7 @@ for (const el of $$(".setting")) {
   if (el.tagName === "SELECT") { el.addEventListener("change", () => patch({ [key]: el.value })); continue; }
   el.addEventListener("input", () => {
     $$(`.setting[data-key="${key}"]`).forEach(o => { if (o !== el) o.value = el.value; });
+    $$(`[data-show="${key}"]`).forEach(o => (o.textContent = el.value === "" ? "–" : String(+el.value)));
     clearTimeout(debouncers[key]);
     debouncers[key] = setTimeout(() => {
       if (el.value === "") return;
@@ -99,7 +126,7 @@ $("#channel-picker").addEventListener("change", async e => {
 // ---------- texts ----------
 function renderTexts() {
   const ul = $("#texts"); ul.replaceChildren();
-  $("#texts-count").textContent = `(${settings.texts.length})`;
+  $("#texts-count").textContent = settings.texts.length; renderTiles();
   if (!settings.texts.length) ul.append(h("li", { class: "empty" }, "No responses yet."));
   for (const item of settings.texts) {
     const li = h("li", {});
@@ -130,7 +157,7 @@ $("#text-form").addEventListener("submit", async e => {
 // ---------- images ----------
 function renderImages() {
   const g = $("#images"); g.replaceChildren();
-  $("#images-count").textContent = `(${settings.images.length})`;
+  $("#images-count").textContent = settings.images.length; renderTiles();
   if (!settings.images.length) g.append(h("div", { class: "empty" }, "No images yet."));
   for (const item of settings.images) {
     const src = item.kind === "url" ? item.value : `/uploads/${botId}/${encodeURIComponent(item.value)}`;
@@ -164,7 +191,7 @@ dz.addEventListener("drop", e => { e.preventDefault(); dz.classList.remove("over
 // ---------- reactions ----------
 function renderReactions() {
   const c = $("#reactions"); c.replaceChildren();
-  $("#reactions-count").textContent = `(${settings.reactions.length})`;
+  $("#reactions-count").textContent = settings.reactions.length; renderTiles();
   if (!settings.reactions.length) c.append(h("div", { class: "empty" }, "No reactions yet."));
   for (const item of settings.reactions)
     c.append(h("span", { class: "chip", title: item.emoji }, emojiNode(item.emoji),
@@ -182,7 +209,7 @@ $("#reaction-form").addEventListener("submit", async e => {
 let editingQA = null;
 function renderQA() {
   const ul = $("#qa"); ul.replaceChildren();
-  $("#qa-count").textContent = `(${settings.qa.length})`;
+  $("#qa-count").textContent = settings.qa.length; renderTiles();
   if (!settings.qa.length) ul.append(h("li", { class: "empty" }, "No questions yet."));
   for (const item of settings.qa) {
     ul.append(h("li", { class: item.id === editingQA ? "editing" : "" },
@@ -223,7 +250,7 @@ $("#qa-form").addEventListener("submit", async e => {
 let editingWatch = null;
 function renderWatches() {
   const ul = $("#watches"); ul.replaceChildren();
-  $("#watches-count").textContent = `(${settings.watches.length})`;
+  $("#watches-count").textContent = settings.watches.length; renderTiles();
   if (!settings.watches.length) ul.append(h("li", { class: "empty" }, "No one watched yet."));
   for (const item of settings.watches) {
     const who = item.user_id === "*" ? "Anyone" : item.user_id;
@@ -291,28 +318,34 @@ function renderBots() {
   const nav = $("#bot-tabs"); nav.replaceChildren();
   for (const b of bots) {
     const [cls] = STATUS[b.status] || ["warn"];
-    nav.append(h("button", { class: "bot-tab" + (b.id === botId ? " active" : ""), onclick: () => selectBot(b.id), title: b.status },
-      h("span", { class: "dot " + cls }), b.name));
+    const active = b.id === botId;
+    nav.append(h("button", { class: "pivot-item" + (active ? " active" : ""), onclick: () => selectBot(b.id),
+      title: (STATUS[b.status] || [, b.status])[1], "aria-current": active ? "page" : null },
+      b.name, h("span", { class: "dot " + cls, "aria-hidden": "true" })));
   }
-  nav.append(h("button", { class: "bot-tab add", onclick: openAdd }, "+ Add bot"));
+  nav.append(h("button", { class: "pivot-add", onclick: openAdd }, "+ add bot"));
+  nav.querySelector(".active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
   const none = !bots.length;
-  $("#empty").hidden = !none; $("#main").hidden = none; $("#master-wrap").hidden = none;
+  $("#empty").hidden = !none; $("#main").hidden = none; $("#bot-actions").hidden = none;
   const b = current();
   const dot = $("#status-dot"), txt = $("#status-text"), banner = $("#banner"), av = $("#avatar");
   if (!b) {
-    $("#bot-title").textContent = ""; dot.className = "dot"; txt.textContent = none ? "No bots configured" : "";
+    dot.className = "dot"; txt.textContent = none ? "No bots configured" : "";
     banner.hidden = true; av.hidden = true; return;
   }
   const [cls, label] = STATUS[b.status] || ["warn", b.status];
-  $("#bot-title").textContent = "· " + b.name;
   dot.className = "dot " + cls;
   txt.textContent = b.status === "online" ? `Online as ${b.user} · ${b.guilds} server(s) · ${b.latency_ms ?? "?"} ms` : label;
-  if (b.avatar) { av.src = b.avatar; av.hidden = false; } else av.hidden = true;
+  if (b.avatar) { if (av.getAttribute("src") !== b.avatar) av.src = b.avatar; av.hidden = false; } else av.hidden = true;
+  $("#avatar-initial").textContent = b.avatar ? "" : (b.name || "?").trim().charAt(0).toUpperCase();
+  $("#tile-status").dataset.state = cls;
+  $("#bot-state").textContent = label.toLowerCase();
+  $("#bot-servers").textContent = b.status === "online" ? `in ${b.guilds} server${b.guilds === 1 ? "" : "s"} · ${b.latency_ms ?? "?"} ms` : "";
   const msg = b.status === "no_token" ? "This bot has no token yet. Use “Name & token…” to add one." : b.error;
   banner.hidden = !msg; banner.textContent = msg || "";
   $("#bot-name").textContent = b.name;
-  $("#bot-token").textContent = b.has_token ? `saved (ends ${b.token_hint})` : "not set";
-  $("#bot-user").textContent = b.user || "—";
+  $("#bot-token").textContent = b.has_token ? `token …${b.token_hint}` : "";
+  $("#bot-user").textContent = b.user || "not connected";
   const running = ["online", "connecting", "reconnecting"].includes(b.status);
   $("#bot-start").hidden = running; $("#bot-stop").hidden = !running; $("#bot-restart").hidden = !running;
   $("#bot-start").disabled = !b.has_token;
@@ -395,15 +428,41 @@ $("#add-form").addEventListener("submit", async e => {
   finally { btn.disabled = false; }
 });
 
+// ---------- channels + server emojis from Discord ----------
+async function loadDiscordData() {
+  const forBot = botId;
+  let channels = [], emojis = [];
+  try {
+    [channels, emojis] = await Promise.all([api("GET", "/api/discord/channels"), api("GET", "/api/discord/emojis")]);
+  } catch { discordLoaded = false; return; }
+  if (forBot !== botId) return;
+  const picker = $("#channel-picker"), dl = $("#channel-list");
+  picker.replaceChildren(h("option", { value: "" }, "Pick a channel to copy its ID…")); dl.replaceChildren();
+  for (const c of channels) {
+    picker.append(h("option", { value: c.id }, `${c.guild} › #${c.name}`));
+    dl.append(h("option", { value: c.id }, `${c.guild} › #${c.name}`));
+  }
+  $("#server-emojis-box").hidden = !emojis.length;
+  $("#server-emojis").replaceChildren(...emojis.map(e =>
+    h("button", { type: "button", class: "chip add", title: `:${e.name}: (${e.guild})`, "aria-label": `Add :${e.name}:`, onclick: () => addReaction(e.value) },
+      h("img", { src: e.url, alt: "" }))));
+}
+
 // ---------- activity ----------
+function setLatest(a) {
+  if (!a) { $("#latest").textContent = "Nothing yet"; $("#latest-when").textContent = ""; return; }
+  $("#latest").textContent = a.detail;
+  $("#latest-when").textContent = [fmtTime(a.ts), a.channel ? `#${a.channel}` : "", a.ok ? "" : "failed"].filter(Boolean).join(" · ");
+}
 const fmtTime = ts => new Date(ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 async function pollActivity() {
   try {
     const items = await api("GET", `/api/activity?after=${lastActivityId}`);
     const ul = $("#activity");
-    if (lastActivityId === 0) ul.replaceChildren();
+    if (lastActivityId === 0) { ul.replaceChildren(); setLatest(null); }
     for (const a of items) {
       lastActivityId = Math.max(lastActivityId, a.id);
+      setLatest(a);
       const where = [a.guild, a.channel].filter(Boolean).join(" › ");
       ul.prepend(h("li", { class: a.ok ? "" : "fail" },
         h("span", { class: "time" }, fmtTime(a.ts)),

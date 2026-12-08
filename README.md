@@ -2,6 +2,8 @@
 
 A self-hosted Discord bot manager. Run any number of bots from one Docker container and control them all from a local web dashboard. Each bot can randomly chime in with text, images, GIFs and reactions, answer when it's pinged, reply to set questions, react when certain people are pinged, and copy a chosen user's reactions. Every setting changes live, with no restarts.
 
+![The LarpBot dashboard: live tiles for status, the on/off switch, probabilities, counts, cooldowns and the latest activity, with settings below](docs/dashboard.png)
+
 ## Features
 
 - **Many bots, one container.** Add bots from the dashboard, paste their tokens, and start, stop or restart each one on its own.
@@ -11,7 +13,7 @@ A self-hosted Discord bot manager. Run any number of bots from one Docker contai
 - **Watched pings.** Reply when specific people are @mentioned, but not when they're just replied to.
 - **Reaction mirroring.** Copy the reactions of chosen users.
 - **Safeguards.** A master on/off switch per bot, a channel allowlist and blocklist, an option to ignore other bots, and bot messages never ping anyone.
-- **Dashboard.** Built-in test buttons, a live activity log, drag-and-drop image uploads, a server emoji picker and a one-click invite link.
+- **Dashboard.** A Metro-style tile dashboard that works on desktops, tablets and phones, with built-in test buttons, a live activity log, drag-and-drop image uploads, a server emoji picker and a one-click invite link.
 - **Everything persists** in one `data` folder.
 
 Built with Python 3.12, [discord.py](https://github.com/Rapptz/discord.py) and [FastAPI](https://fastapi.tiangolo.com/). The dashboard is plain HTML/CSS/JS with no build step.
@@ -33,6 +35,7 @@ larpbot/
 │   ├── larpbot.json     # bot list: names and TOKENS
 │   ├── bots/<id>/       # each bot's settings.json and uploads/
 │   └── deleted/         # deleted bots are moved here, not erased
+├── docs/dashboard.png   # screenshot for this README
 ├── Dockerfile, docker-entrypoint.sh, docker-compose.yml
 ├── requirements.txt, .env.example
 └── README.md
@@ -55,22 +58,22 @@ Open **http://localhost:8000**, sign in with `admin` and your password, and clic
 1. In the [Discord Developer Portal](https://discord.com/developers/applications), click **New Application**.
 2. Open **Bot**, click **Reset Token**, and copy the token.
 3. On the same page, under **Privileged Gateway Intents**, turn on **Message Content Intent**. Without it the bot can't read messages and won't start.
-4. In LarpBot, click **+ Add bot**, give it a name and paste the token.
-5. Once its dot is green, click **Invite to a server** on the bot's page. The link already includes the permissions LarpBot needs: View Channels, Send Messages, Send Messages in Threads, Embed Links, Attach Files, Read Message History, Add Reactions and Use External Emojis.
+4. In LarpBot, click **+ add bot** next to the bot names, give it a name and paste the token.
+5. Once its dot is green, click **invite** at the top of the bot's page. The link already includes the permissions LarpBot needs: View Channels, Send Messages, Send Messages in Threads, Embed Links, Attach Files, Read Message History, Add Reactions and Use External Emojis.
 
 Each bot needs its own application and token. LarpBot won't let two bots use the same token.
 
 ## Managing bots
 
-The tabs at the top switch between bots; everything below the tabs belongs to the selected bot. On each bot's page:
+The large bot names at the top switch between bots; everything below them belongs to the selected bot. The tiles give a live overview: status, the on/off switch, the three probabilities, how many texts, images, reactions, questions and watched pings it has (tap one to jump to that list), cooldowns and the latest activity. The buttons next to the bot names:
 
-- **Start / Stop / Restart** the bot without touching the others or the container.
-- **Name & token…** renames it, replaces its token (it reconnects with the new one), and sets whether it starts automatically with LarpBot.
-- **Delete bot** stops it and moves its folder to `data/deleted/`.
+- **start / stop / restart** the bot without touching the others or the container.
+- **name & token** renames it, replaces its token (it reconnects with the new one), and sets whether it starts automatically with LarpBot.
+- **delete** stops it and moves its folder to `data/deleted/`.
 
 ## What each bot can do
 
-- **Random behavior** switch (top right): the master on/off for the selected bot. Off means it stays connected but does nothing on its own. Manual triggers still work.
+- **Random behavior** tile (the on/off tile): the master on/off for the selected bot. Off means it stays connected but does nothing on its own. Manual triggers still work.
 - **Probabilities**: the chance, per incoming message, of a text reply, an image or GIF, and a reaction. Each is rolled independently. If text and image both hit, they go out together in one message.
 - **Cooldowns**: the global cooldown is the minimum time between any two bot messages anywhere. The per-channel cooldown is the minimum time between bot messages in the same channel. By default reactions ignore cooldowns; tick “Cooldowns also limit reactions” to change that.
 - **Ignore other bots**: skips messages from bots and webhooks.
@@ -83,8 +86,8 @@ The tabs at the top switch between bots; everything below the tabs belongs to th
 - **Text responses**: `{user}` becomes the author's display name and `{channel}` the channel name. Bot messages never ping anyone.
 - **Images & GIFs**: add direct links (Tenor/Giphy page links and direct `.gif` links both embed in Discord), or drag in PNG, JPG, GIF or WEBP files up to 10 MB.
 - **Reactions**: standard emoji like `😂`, or custom emoji as `<:name:id>` (`<a:name:id>` for animated). When the bot is online, “Server emojis” lists your server's custom emoji; click one to add it.
-- **Test / trigger now**: pick a channel and force a text, image, both, or a reaction to the latest message, ignoring probabilities and cooldowns.
-- **Recent activity**: the last 200 things the bot did, including failures such as missing permissions. Entries marked `*` came from the dashboard, `@` answered a ping, `?` answered a question, `=` copied a reaction, and `!` replied to a watched ping. This log is kept in memory and resets on restart.
+- **Test now**: pick a channel and force a text, image, both, or a reaction to the latest message, ignoring probabilities and cooldowns.
+- **Activity**: the last 200 things the bot did, including failures such as missing permissions. Entries marked `*` came from the dashboard, `@` answered a ping, `?` answered a question, `=` copied a reaction, and `!` replied to a watched ping. This log is kept in memory and resets on restart.
 
 ## Where tokens are stored
 
@@ -128,9 +131,9 @@ python -m app.main               # data goes to ./data
 ## Troubleshooting
 
 - **A bot shows “Message Content Intent is off”**: turn it on in the Developer Portal (Bot → Privileged Gateway Intents), then press **Start**.
-- **“Discord rejected the token”**: reset it in the Developer Portal and paste the new one under **Name & token…**.
+- **“Discord rejected the token”**: reset it in the Developer Portal and paste the new one under **name & token**.
 - **Port already in use**: something else is using that port. Change `DASHBOARD_PORT` in `.env` and run `docker compose up -d` again.
-- **Bot is online but never replies**: check its master switch, that the probabilities aren't 0, that the channel isn't blocked or missing from a non-empty allowlist, and the cooldowns. Use **Test / trigger now**; failures show in Recent activity.
+- **Bot is online but never replies**: check its master switch, that the probabilities aren't 0, that the channel isn't blocked or missing from a non-empty allowlist, and the cooldowns. Use **test now**; failures show in the activity log.
 - **Permission errors on `./data` (Linux)**: run `sudo chown -R 1000:1000 data`.
 
 ## Contributing
