@@ -1,0 +1,16 @@
+# Secrets and runtime data: never commit these
+.env
+data/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Misc
+*.zip
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

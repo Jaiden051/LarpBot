@@ -1,0 +1,17 @@
+services:
+  larpbot:
+    build: .
+    image: larpbot:latest
+    container_name: larpbot
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DASHBOARD_PORT: ${DASHBOARD_PORT:-8000}
+      DATA_DIR: /data
+    ports:
+      # Bound to this computer only. To open the dashboard from other devices on your network,
+      # change this to "${DASHBOARD_PORT:-8000}:${DASHBOARD_PORT:-8000}" and set DASHBOARD_PASSWORD.
+      - "127.0.0.1:${DASHBOARD_PORT:-8000}:${DASHBOARD_PORT:-8000}"
+    volumes:
+      # Bot list (with tokens), each bot's settings and uploads. Survives restarts and rebuilds.
+      - ./data:/data

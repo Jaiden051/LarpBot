@@ -1,0 +1,385 @@
+"""The Discord side of LarpBot (one instance per bot): random replies, images and reactions."""
+import logging
+import random
+import re
+import time
+
+import discord
+
+from .activity import ActivityLog
+from .store import Store
+
+log = logging.getLogger("larpbot.bot")
+
+
+def roll(chance: float) -> bool:
+    """True with `chance` percent probability (0-100)."""
+    return chance > 0 and random.random() * 100 < chance
+
+
+def normalize(text: str) -> str:
+    """Lowercase, collapse whitespace, drop surrounding punctuation and curly quotes."""
+    text = text.replace("\u2019", "'").replace("\u2018", "'").lower()
+    return " ".join(text.split()).strip(" ?!.,;:~")
+
+
+def qa_matches(item: dict, content: str) -> bool:
+    q = normalize(item["question"])
+    if not q:
+        return False
+    if item.get("match") == "exact":
+        return content == q
+    return re.search(r"(?<!\w)" + re.escape(q) + r"(?!\w)", content) is not None
+
+
+def where(channel) -> tuple[str, str]:
+    name = getattr(channel, "name", None) or str(getattr(channel, "id", "?"))
+    guild = getattr(getattr(channel, "guild", None), "name", "") or ""
+    return f"#{name}", guild
+
+
+class LarpBot(discord.Client):
+    def __init__(self, store: Store, activity: ActivityLog):
+        intents = discord.Intents.default()
+        intents.message_content = True  # privileged: enable in the Developer Portal
+        super().__init__(intents=intents, allowed_mentions=discord.AllowedMentions.none())
+        self.store = store
+        self.activity_log = activity
+        self.status_text = "starting"
+        self.last_error: str | None = None
+        self._last_global = float("-inf")
+        self._last_channel: dict[int, float] = {}
+        self._last_mention: dict[int, float] = {}
+
+    # -- lifecycle ---------------------------------------------------------
+    async def on_ready(self):
+        self.status_text = "online"
+        self.last_error = None
+        msg = f"Logged in as {self.user} in {len(self.guilds)} server(s)"
+        log.info(msg)
+        self.activity_log.add("system", msg, source="system")
+
+    async def on_disconnect(self):
+        if self.status_text == "online":
+            self.status_text = "reconnecting"
+
+    async def on_resumed(self):
+        self.status_text = "online"
+
+    # -- rules -------------------------------------------------------------
+    @staticmethod
+    def channel_allowed(settings: dict, channel) -> bool:
+        ids = {str(channel.id)}
+        parent_id = getattr(channel, "parent_id", None)  # threads inherit parent rules
+        if parent_id:
+            ids.add(str(parent_id))
+        if ids & set(settings["blocked_channels"]):
+            return False
+        allowed = settings["allowed_channels"]
+        return not allowed or bool(ids & set(allowed))
+
+    def cooldown_remaining(self, settings: dict, channel_id: int) -> float:
+        now = time.monotonic()
+        g = settings["global_cooldown"] - (now - self._last_global)
+        c = settings["channel_cooldown"] - (now - self._last_channel.get(channel_id, float("-inf")))
+        return max(0.0, g, c)
+
+    def mark_cooldown(self, channel_id: int) -> None:
+        now = time.monotonic()
+        self._last_global = now
+        self._last_channel[channel_id] = now
+
+    # -- events ------------------------------------------------------------
+    async def on_message(self, message: discord.Message):
+        if self.user is None or message.author.id == self.user.id:
+            return
+        if message.guild is None:  # ignore DMs
+            return
+        s = self.store.snapshot()
+        if not s["enabled"]:
+            return
+        if s["ignore_bots"] and (message.author.bot or message.webhook_id):
+            return
+        if not self.channel_allowed(s, message.channel):
+            return
+
+        if s["qa_enabled"] and s["qa"]:
+            item = self.find_qa(s, message)
+            if item is not None:
+                await self.answer_question(message, s, item)
+                return
+
+        if s["mention_enabled"] and self.is_mentioned(message):
+            await self.handle_mention(message, s)
+            return
+
+        if s["watch_enabled"] and s["watches"]:
+            hit = self.find_watch(s, message)
+            if hit is not None:
+                await self.answer_watch(message, s, *hit)
+                return
+
+        cid = message.channel.id
+        cooldown_ok = self.cooldown_remaining(s, cid) == 0
+        acted = False
+
+        if s["reactions"] and roll(s["reaction_chance"]) and (cooldown_ok or not s["cooldown_reactions"]):
+            if await self.do_reaction(message, s, source="random") and s["cooldown_reactions"]:
+                acted = True
+
+        want_text = bool(s["texts"]) and roll(s["text_chance"])
+        want_image = bool(s["images"]) and roll(s["image_chance"])
+        if (want_text or want_image) and cooldown_ok:
+            if await self.do_send(message.channel, s, text=want_text, image=want_image,
+                                  trigger=message, source="random"):
+                acted = True
+
+        if acted:
+            self.mark_cooldown(cid)
+
+    def is_mentioned(self, message: discord.Message) -> bool:
+        """True for a direct @mention of the bot or a reply-ping to one of its messages."""
+        if self.user in message.mentions:
+            return True
+        me = message.guild.me if message.guild else None
+        bot_role = me and next((r for r in me.roles if r.is_bot_managed()), None)
+        return bool(bot_role and bot_role in message.role_mentions)
+
+    def direct_cooldown_ok(self, s: dict, uid: int) -> bool:
+        return time.monotonic() - self._last_mention.get(uid, float("-inf")) >= s["direct_cooldown"]
+
+    def find_qa(self, s: dict, message: discord.Message) -> dict | None:
+        content = message.content
+        if self.user is not None:  # "@Bot who are you" should still match "who are you"
+            content = re.sub(rf"<@!?{self.user.id}>", " ", content)
+        content = normalize(content)
+        if not content:
+            return None
+        return next((item for item in s["qa"] if qa_matches(item, content)), None)
+
+    async def answer_question(self, message: discord.Message, s: dict, item: dict) -> None:
+        """Q&A answers skip probabilities and normal cooldowns, but keep a per-user cooldown."""
+        uid = message.author.id
+        if not self.direct_cooldown_ok(s, uid):
+            return
+        answer = random.choice(item["answers"])
+        answer = answer.replace("{user}", message.author.display_name)
+        answer = answer.replace("{channel}", getattr(message.channel, "name", ""))
+        chan, guild = where(message.channel)
+        try:
+            await message.reply(answer, mention_author=False)
+            self._last_mention[uid] = time.monotonic()
+            self.activity_log.add("answer", f'Answered "{item["question"][:60]}" with "{answer[:80]}"',
+                                  channel=chan, guild=guild, source="qa")
+        except discord.HTTPException as exc:
+            self.activity_log.add("answer", f"Failed to answer: {exc}", ok=False,
+                                  channel=chan, guild=guild, source="qa")
+
+    def find_watch(self, s: dict, message: discord.Message):
+        """First (watch, pinged user) pair where a watched user is @mentioned. Specific IDs beat '*'.
+
+        Only explicit <@id> mentions in the text count: the automatic ping Discord adds when you
+        reply to someone's message is ignored, unless the reply also @mentions them in the text.
+        """
+        explicit = set(message.raw_mentions)
+        targets = [u for u in message.mentions
+                   if u.id in explicit and u.id != message.author.id
+                   and (self.user is None or u.id != self.user.id)]
+        for wildcard in (False, True):
+            for item in s["watches"]:
+                if (item["user_id"] == "*") != wildcard:
+                    continue
+                for u in targets:
+                    if wildcard or str(u.id) == item["user_id"]:
+                        return item, u
+        return None
+
+    async def answer_watch(self, message: discord.Message, s: dict, item: dict, target) -> None:
+        uid = message.author.id
+        if not self.direct_cooldown_ok(s, uid):
+            return
+        answer = random.choice(item["answers"])
+        answer = (answer.replace("{target}", target.display_name)
+                        .replace("{user}", message.author.display_name)
+                        .replace("{channel}", getattr(message.channel, "name", "")))
+        chan, guild = where(message.channel)
+        try:
+            await message.reply(answer, mention_author=False)
+            self._last_mention[uid] = time.monotonic()
+            self.activity_log.add("watch", f'{target.display_name} was pinged: "{answer[:80]}"',
+                                  channel=chan, guild=guild, source="watch")
+        except discord.HTTPException as exc:
+            self.activity_log.add("watch", f"Failed to reply to ping of {target.display_name}: {exc}",
+                                  ok=False, channel=chan, guild=guild, source="watch")
+
+    async def handle_mention(self, message: discord.Message, s: dict) -> None:
+        """Mentions skip the probability rolls and normal cooldowns, but keep a per-user cooldown."""
+        uid = message.author.id
+        now = time.monotonic()
+        if not self.direct_cooldown_ok(s, uid):
+            return
+        action = s["mention_action"]
+        if action == "random":
+            options = [k for k in ("text", "image") if s[k + "s"]]
+            action = random.choice(options) if options else "none"
+        want_text = action in ("text", "both") and bool(s["texts"])
+        want_image = action in ("image", "both") and bool(s["images"])
+        acted = False
+        if s["mention_react"] and s["reactions"]:
+            acted = await self.do_reaction(message, s, source="mention") or acted
+        if want_text or want_image:
+            acted = await self.do_send(message.channel, s, text=want_text, image=want_image,
+                                       trigger=message, source="mention", reply=True) or acted
+        elif not acted and s["reactions"]:
+            # Nothing to send for the chosen action: fall back to a reaction so the ping isn't ignored.
+            acted = await self.do_reaction(message, s, source="mention")
+        if acted:
+            self._last_mention[uid] = now
+
+    # -- reaction mirroring ------------------------------------------------
+    async def on_raw_reaction_add(self, payload: discord.RawReactionActionEvent):
+        await self.mirror_reaction(payload, add=True)
+
+    async def on_raw_reaction_remove(self, payload: discord.RawReactionActionEvent):
+        await self.mirror_reaction(payload, add=False)
+
+    async def mirror_reaction(self, payload: discord.RawReactionActionEvent, *, add: bool) -> None:
+        """Copy reactions added (and optionally removed) by the configured users."""
+        if payload.guild_id is None or self.user is None or payload.user_id == self.user.id:
+            return
+        s = self.store.snapshot()
+        if not (s["enabled"] and s["mirror_enabled"]) or str(payload.user_id) not in s["mirror_user_ids"]:
+            return
+        if not add and not s["mirror_removals"]:
+            return
+        channel = self.get_channel(payload.channel_id)
+        if channel is None:
+            guild = self.get_guild(payload.guild_id)
+            channel = guild and guild.get_thread(payload.channel_id)
+        if channel is None:
+            channel = self.get_partial_messageable(payload.channel_id, guild_id=payload.guild_id)
+        if not self.channel_allowed(s, channel):
+            return
+        guild = self.get_guild(payload.guild_id)
+        member = payload.member or (guild and guild.get_member(payload.user_id))
+        who = member.display_name if member else str(payload.user_id)
+        chan, gname = where(channel)
+        gname = gname or (guild.name if guild else "")
+        message = channel.get_partial_message(payload.message_id)
+        try:
+            if add:
+                await message.add_reaction(payload.emoji)
+            else:
+                await message.remove_reaction(payload.emoji, discord.Object(id=self.user.id))
+            verb = "Copied" if add else "Removed"
+            self.activity_log.add("mirror", f"{verb} {payload.emoji} after {who}",
+                                  channel=chan, guild=gname, source="mirror")
+        except discord.HTTPException as exc:
+            self.activity_log.add("mirror", f"Couldn't mirror {payload.emoji} from {who}: {exc}", ok=False,
+                                  channel=chan, guild=gname, source="mirror")
+
+    # -- actions -----------------------------------------------------------
+    async def do_reaction(self, message: discord.Message, s: dict, source: str) -> bool:
+        item = random.choice(s["reactions"])
+        chan, guild = where(message.channel)
+        try:
+            await message.add_reaction(discord.PartialEmoji.from_str(item["emoji"].strip()))
+            self.activity_log.add("reaction", f"Reacted {item['emoji']} to {message.author.display_name}",
+                              channel=chan, guild=guild, source=source)
+            return True
+        except discord.HTTPException as exc:
+            self.activity_log.add("reaction", f"Failed to react {item['emoji']}: {exc}", ok=False,
+                              channel=chan, guild=guild, source=source)
+            return False
+
+    async def do_send(self, channel, s: dict, *, text: bool, image: bool,
+                      trigger: discord.Message | None = None, source: str = "random",
+                      reply: bool = False) -> bool:
+        parts: list[str] = []
+        file = None
+        summary: list[str] = []
+        kind = "image" if image else "text"
+
+        if text and s["texts"]:
+            body = random.choice(s["texts"])["text"]
+            if trigger is not None:
+                body = body.replace("{user}", trigger.author.display_name)
+            body = body.replace("{channel}", getattr(channel, "name", ""))
+            parts.append(body)
+            summary.append(f'"{body[:80]}"')
+        if image and s["images"]:
+            item = random.choice(s["images"])
+            if item["kind"] == "url":
+                parts.append(item["value"])
+                summary.append(item["value"][:80])
+            else:
+                path = self.store.uploads_dir / item["value"]
+                if path.is_file():
+                    file = discord.File(path, filename=item.get("name") or item["value"])
+                    summary.append(f"upload {item.get('name') or item['value']}")
+                else:
+                    summary.append(f"missing upload {item['value']}")
+
+        chan, guild = where(channel)
+        if not parts and file is None:
+            self.activity_log.add(kind, "Nothing to send (" + ", ".join(summary or ["empty list"]) + ")",
+                              ok=False, channel=chan, guild=guild, source=source)
+            return False
+        try:
+            kwargs = {"content": "\n".join(parts) or None}
+            if file is not None:
+                kwargs["file"] = file
+            if trigger is not None and (reply or s.get("reply_to_message")):
+                await trigger.reply(mention_author=False, **kwargs)
+            else:
+                await channel.send(**kwargs)
+            self.activity_log.add(kind, "Sent " + " + ".join(summary), channel=chan, guild=guild, source=source)
+            return True
+        except discord.HTTPException as exc:
+            self.activity_log.add(kind, f"Failed to send: {exc}", ok=False, channel=chan, guild=guild, source=source)
+            return False
+
+    # -- dashboard helpers -------------------------------------------------
+    async def resolve_channel(self, channel_id: int):
+        channel = self.get_channel(channel_id)
+        if channel is None:
+            channel = await self.fetch_channel(channel_id)
+        return channel
+
+    async def trigger(self, channel_id: int, action: str) -> str:
+        """Force an action now, ignoring probabilities and cooldowns."""
+        s = self.store.snapshot()
+        channel = await self.resolve_channel(channel_id)
+        if action in ("text", "image", "both"):
+            lst = {"text": ["texts"], "image": ["images"], "both": ["texts", "images"]}[action]
+            if not any(s[k] for k in lst):
+                raise ValueError(f"The {' / '.join(lst)} list is empty.")
+            ok = await self.do_send(channel, s, text=action in ("text", "both"),
+                                    image=action in ("image", "both"), source="manual")
+            return "sent" if ok else "failed (see activity log)"
+        if action == "reaction":
+            if not s["reactions"]:
+                raise ValueError("The reactions list is empty.")
+            last = None
+            async for m in channel.history(limit=1):
+                last = m
+            if last is None:
+                raise ValueError("That channel has no messages to react to.")
+            ok = await self.do_reaction(last, s, source="manual")
+            return "reacted" if ok else "failed (see activity log)"
+        raise ValueError(f"Unknown action {action!r}")
+
+    def list_channels(self) -> list[dict]:
+        out = []
+        for g in self.guilds:
+            for c in g.text_channels:
+                out.append({"id": str(c.id), "name": c.name, "guild": g.name})
+        return out
+
+    def list_emojis(self) -> list[dict]:
+        out = []
+        for g in self.guilds:
+            for e in g.emojis:
+                out.append({"id": str(e.id), "name": e.name, "animated": e.animated,
+                            "guild": g.name, "value": str(e), "url": str(e.url)})
+        return out

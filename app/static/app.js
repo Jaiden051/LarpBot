@@ -1,0 +1,430 @@
+"use strict";
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+let settings = null;
+let bots = [];
+let botId = localStorage.getItem("larpbot.bot") || null;
+let lastActivityId = 0;
+let discordLoaded = false;
+
+// ---------- helpers ----------
+function h(tag, attrs = {}, ...children) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (k === "class") el.className = v;
+    else if (v !== undefined && v !== null && v !== false) el.setAttribute(k, v === true ? "" : v);
+  }
+  for (const c of children.flat()) if (c != null) el.append(c instanceof Node ? c : document.createTextNode(c));
+  return el;
+}
+
+// Per-bot paths like "/api/texts" are sent to "/api/bots/<current bot>/texts".
+const GLOBAL_API = /^\/api\/(bots|meta|health)(\/|$|\?)/;
+async function api(method, path, body) {
+  if (path.startsWith("/api/") && !GLOBAL_API.test(path)) path = `/api/bots/${botId}` + path.slice(4);
+  const opts = { method, headers: {} };
+  if (body instanceof FormData) opts.body = body;
+  else if (body !== undefined) { opts.headers["Content-Type"] = "application/json"; opts.body = JSON.stringify(body); }
+  const res = await fetch(path, opts);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    let msg = data.detail ?? res.statusText;
+    if (Array.isArray(msg)) msg = msg.map(e => (e.msg || "").replace(/^Value error, /, "")).join("; ");
+    throw new Error(msg);
+  }
+  return data;
+}
+
+let toastTimer;
+function toast(msg, err = false) {
+  const t = $("#toast");
+  t.textContent = msg; t.className = "toast" + (err ? " err" : ""); t.hidden = false;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => (t.hidden = true), err ? 5000 : 1800);
+}
+const fail = e => toast(e.message || String(e), true);
+
+function emojiNode(value) {
+  const m = value.match(/^<(a?):(\w+):(\d+)>$/) || value.match(/^(a?):?(\w+):(\d+)$/);
+  if (m) return h("img", { src: `https://cdn.discordapp.com/emojis/${m[3]}.${m[1] ? "gif" : "png"}?size=48`, alt: m[2], title: `:${m[2]}:` });
+  return document.createTextNode(value);
+}
+
+// ---------- settings ----------
+async function patch(changes, quiet = false) {
+  try { settings = await api("PATCH", "/api/settings", changes); if (!quiet) toast("Saved"); }
+  catch (e) { fail(e); renderSettings(); }
+}
+
+function renderSettings() {
+  $("#enabled").checked = settings.enabled;
+  for (const el of $$(".setting")) {
+    const v = settings[el.dataset.key];
+    if (el.type === "checkbox") el.checked = v; else if (document.activeElement !== el) el.value = v;
+  }
+  $("#allowed_channels").value = settings.allowed_channels.join("\n");
+  $("#blocked_channels").value = settings.blocked_channels.join("\n");
+  $("#mirror_user_ids").value = settings.mirror_user_ids.join("\n");
+  renderTexts(); renderImages(); renderReactions(); renderQA(); renderWatches();
+}
+
+const debouncers = {};
+for (const el of $$(".setting")) {
+  const key = el.dataset.key;
+  if (el.type === "checkbox") { el.addEventListener("change", () => patch({ [key]: el.checked })); continue; }
+  if (el.tagName === "SELECT") { el.addEventListener("change", () => patch({ [key]: el.value })); continue; }
+  el.addEventListener("input", () => {
+    $$(`.setting[data-key="${key}"]`).forEach(o => { if (o !== el) o.value = el.value; });
+    clearTimeout(debouncers[key]);
+    debouncers[key] = setTimeout(() => {
+      if (el.value === "") return;
+      patch({ [key]: el.step && el.step.includes(".") ? parseFloat(el.value) : parseInt(el.value, 10) });
+    }, 450);
+  });
+}
+$("#enabled").addEventListener("change", e => patch({ enabled: e.target.checked }));
+
+const parseIds = s => s.split(/[\s,]+/).map(x => x.trim()).filter(Boolean);
+$("#save-channels").addEventListener("click", () =>
+  patch({ allowed_channels: parseIds($("#allowed_channels").value), blocked_channels: parseIds($("#blocked_channels").value) }));
+$("#save-mirror").addEventListener("click", () => patch({ mirror_user_ids: parseIds($("#mirror_user_ids").value) }));
+$("#channel-picker").addEventListener("change", async e => {
+  if (!e.target.value) return;
+  try { await navigator.clipboard.writeText(e.target.value); toast("Channel ID copied"); }
+  catch { toast(e.target.value); }
+  $("#trigger-channel").value = e.target.value;
+  e.target.value = "";
+});
+
+// ---------- texts ----------
+function renderTexts() {
+  const ul = $("#texts"); ul.replaceChildren();
+  $("#texts-count").textContent = `(${settings.texts.length})`;
+  if (!settings.texts.length) ul.append(h("li", { class: "empty" }, "No responses yet."));
+  for (const item of settings.texts) {
+    const li = h("li", {});
+    const view = () => li.replaceChildren(
+      h("span", { class: "txt" }, item.text),
+      h("button", { class: "btn small", onclick: edit }, "Edit"),
+      h("button", { class: "btn small danger", onclick: () => remove("texts", item.id) }, "Delete"));
+    const edit = () => {
+      const input = h("input", { value: item.text, maxlength: 2000 });
+      const save = async () => {
+        try { Object.assign(item, await api("PUT", `/api/texts/${item.id}`, { text: input.value })); toast("Saved"); view(); }
+        catch (e) { fail(e); }
+      };
+      input.addEventListener("keydown", e => { if (e.key === "Enter") save(); if (e.key === "Escape") view(); });
+      li.replaceChildren(input, h("button", { class: "btn small primary", onclick: save }, "Save"),
+        h("button", { class: "btn small", onclick: view }, "Cancel"));
+      input.focus();
+    };
+    view(); ul.append(li);
+  }
+}
+$("#text-form").addEventListener("submit", async e => {
+  e.preventDefault();
+  try { settings.texts.push(await api("POST", "/api/texts", { text: $("#text-input").value })); $("#text-input").value = ""; renderTexts(); }
+  catch (err) { fail(err); }
+});
+
+// ---------- images ----------
+function renderImages() {
+  const g = $("#images"); g.replaceChildren();
+  $("#images-count").textContent = `(${settings.images.length})`;
+  if (!settings.images.length) g.append(h("div", { class: "empty" }, "No images yet."));
+  for (const item of settings.images) {
+    const src = item.kind === "url" ? item.value : `/uploads/${botId}/${encodeURIComponent(item.value)}`;
+    const label = item.kind === "url" ? item.value : item.name || item.value;
+    g.append(h("div", { class: "tile", title: label },
+      h("a", { href: src, target: "_blank", rel: "noopener noreferrer" }, h("img", { src, alt: label, loading: "lazy", referrerpolicy: "no-referrer" })),
+      h("span", { class: "badge" }, item.kind === "url" ? "URL" : "Upload"),
+      h("button", { class: "btn small del", title: "Delete", onclick: () => remove("images", item.id) }, "✕"),
+      h("div", { class: "meta" }, label)));
+  }
+}
+$("#image-form").addEventListener("submit", async e => {
+  e.preventDefault();
+  try { settings.images.push(await api("POST", "/api/images", { value: $("#image-input").value })); $("#image-input").value = ""; renderImages(); }
+  catch (err) { fail(err); }
+});
+async function uploadFiles(files) {
+  for (const f of files) {
+    const fd = new FormData(); fd.append("file", f);
+    try { settings.images.push(await api("POST", "/api/images/upload", fd)); toast(`Uploaded ${f.name}`); }
+    catch (err) { fail(new Error(`${f.name}: ${err.message}`)); }
+  }
+  renderImages();
+}
+$("#image-file").addEventListener("change", e => { uploadFiles(e.target.files); e.target.value = ""; });
+const dz = $("#dropzone");
+dz.addEventListener("dragover", e => { e.preventDefault(); dz.classList.add("over"); });
+dz.addEventListener("dragleave", () => dz.classList.remove("over"));
+dz.addEventListener("drop", e => { e.preventDefault(); dz.classList.remove("over"); uploadFiles(e.dataTransfer.files); });
+
+// ---------- reactions ----------
+function renderReactions() {
+  const c = $("#reactions"); c.replaceChildren();
+  $("#reactions-count").textContent = `(${settings.reactions.length})`;
+  if (!settings.reactions.length) c.append(h("div", { class: "empty" }, "No reactions yet."));
+  for (const item of settings.reactions)
+    c.append(h("span", { class: "chip", title: item.emoji }, emojiNode(item.emoji),
+      h("button", { title: "Delete", onclick: () => remove("reactions", item.id) }, "✕")));
+}
+async function addReaction(emoji) {
+  try { settings.reactions.push(await api("POST", "/api/reactions", { emoji })); renderReactions(); toast("Added"); }
+  catch (err) { fail(err); }
+}
+$("#reaction-form").addEventListener("submit", async e => {
+  e.preventDefault(); await addReaction($("#reaction-input").value); $("#reaction-input").value = "";
+});
+
+// ---------- questions & answers ----------
+let editingQA = null;
+function renderQA() {
+  const ul = $("#qa"); ul.replaceChildren();
+  $("#qa-count").textContent = `(${settings.qa.length})`;
+  if (!settings.qa.length) ul.append(h("li", { class: "empty" }, "No questions yet."));
+  for (const item of settings.qa) {
+    ul.append(h("li", { class: item.id === editingQA ? "editing" : "" },
+      h("div", { class: "qa-item" },
+        h("div", { class: "q" }, item.question, h("span", { class: "tag" }, item.match)),
+        h("ul", {}, item.answers.map(a => h("li", {}, a)))),
+      h("button", { class: "btn small", onclick: () => editQA(item) }, "Edit"),
+      h("button", { class: "btn small danger", onclick: () => { if (editingQA === item.id) resetQAForm(); remove("qa", item.id); } }, "Delete")));
+  }
+}
+function editQA(item) {
+  editingQA = item.id;
+  $("#qa-question").value = item.question; $("#qa-match").value = item.match;
+  $("#qa-answers").value = item.answers.join("\n");
+  $("#qa-submit").textContent = "Save changes"; $("#qa-cancel").hidden = false;
+  renderQA(); $("#qa-question").focus();
+}
+function resetQAForm() {
+  editingQA = null; $("#qa-form").reset();
+  $("#qa-submit").textContent = "Add question"; $("#qa-cancel").hidden = true;
+  renderQA();
+}
+$("#qa-cancel").addEventListener("click", resetQAForm);
+$("#qa-form").addEventListener("submit", async e => {
+  e.preventDefault();
+  const body = { question: $("#qa-question").value, match: $("#qa-match").value,
+    answers: $("#qa-answers").value.split("\n").map(a => a.trim()).filter(Boolean) };
+  try {
+    if (editingQA) {
+      const saved = await api("PUT", `/api/qa/${editingQA}`, body);
+      settings.qa = settings.qa.map(q => (q.id === saved.id ? saved : q)); toast("Saved");
+    } else { settings.qa.push(await api("POST", "/api/qa", body)); toast("Added"); }
+    resetQAForm();
+  } catch (err) { fail(err); }
+});
+
+// ---------- watched pings ----------
+let editingWatch = null;
+function renderWatches() {
+  const ul = $("#watches"); ul.replaceChildren();
+  $("#watches-count").textContent = `(${settings.watches.length})`;
+  if (!settings.watches.length) ul.append(h("li", { class: "empty" }, "No one watched yet."));
+  for (const item of settings.watches) {
+    const who = item.user_id === "*" ? "Anyone" : item.user_id;
+    ul.append(h("li", { class: item.id === editingWatch ? "editing" : "" },
+      h("div", { class: "qa-item" },
+        h("div", { class: "q" }, item.label || who, item.label ? h("span", { class: "tag" }, who) : null),
+        h("ul", {}, item.answers.map(a => h("li", {}, a)))),
+      h("button", { class: "btn small", onclick: () => editWatch(item) }, "Edit"),
+      h("button", { class: "btn small danger", onclick: () => { if (editingWatch === item.id) resetWatchForm(); remove("watches", item.id); } }, "Delete")));
+  }
+}
+function editWatch(item) {
+  editingWatch = item.id;
+  $("#watch-user").value = item.user_id; $("#watch-label").value = item.label || "";
+  $("#watch-answers").value = item.answers.join("\n");
+  $("#watch-submit").textContent = "Save changes"; $("#watch-cancel").hidden = false;
+  renderWatches(); $("#watch-user").focus();
+}
+function resetWatchForm() {
+  editingWatch = null; $("#watch-form").reset();
+  $("#watch-submit").textContent = "Add person"; $("#watch-cancel").hidden = true;
+  renderWatches();
+}
+$("#watch-cancel").addEventListener("click", resetWatchForm);
+$("#watch-form").addEventListener("submit", async e => {
+  e.preventDefault();
+  const body = { user_id: $("#watch-user").value.trim(), label: $("#watch-label").value.trim(),
+    answers: $("#watch-answers").value.split("\n").map(a => a.trim()).filter(Boolean) };
+  try {
+    if (editingWatch) {
+      const saved = await api("PUT", `/api/watches/${editingWatch}`, body);
+      settings.watches = settings.watches.map(w => (w.id === saved.id ? saved : w)); toast("Saved");
+    } else { settings.watches.push(await api("POST", "/api/watches", body)); toast("Added"); }
+    resetWatchForm();
+  } catch (err) { fail(err); }
+});
+
+async function remove(kind, id) {
+  try {
+    await api("DELETE", `/api/${kind}/${id}`);
+    settings[kind] = settings[kind].filter(i => i.id !== id);
+    ({ texts: renderTexts, images: renderImages, reactions: renderReactions, qa: renderQA, watches: renderWatches })[kind]();
+    toast("Deleted");
+  } catch (e) { fail(e); }
+}
+
+// ---------- trigger ----------
+for (const b of $$(".trigger")) b.addEventListener("click", async () => {
+  const channel_id = $("#trigger-channel").value.trim();
+  if (!channel_id) return toast("Enter or pick a channel ID first", true);
+  $$(".trigger").forEach(x => (x.disabled = true));
+  try { const r = await api("POST", "/api/trigger", { channel_id, action: b.dataset.action }); toast(`Done: ${r.result}`); pollActivity(); }
+  catch (e) { fail(e); }
+  finally { $$(".trigger").forEach(x => (x.disabled = false)); }
+});
+
+// ---------- bots ----------
+const STATUS = {
+  online: ["ok", "Online"], connecting: ["warn", "Connecting…"], reconnecting: ["warn", "Reconnecting…"],
+  stopped: ["", "Stopped"], no_token: ["bad", "No token"], error: ["bad", "Error"],
+};
+const current = () => bots.find(b => b.id === botId);
+
+function renderBots() {
+  const nav = $("#bot-tabs"); nav.replaceChildren();
+  for (const b of bots) {
+    const [cls] = STATUS[b.status] || ["warn"];
+    nav.append(h("button", { class: "bot-tab" + (b.id === botId ? " active" : ""), onclick: () => selectBot(b.id), title: b.status },
+      h("span", { class: "dot " + cls }), b.name));
+  }
+  nav.append(h("button", { class: "bot-tab add", onclick: openAdd }, "+ Add bot"));
+  const none = !bots.length;
+  $("#empty").hidden = !none; $("#main").hidden = none; $("#master-wrap").hidden = none;
+  const b = current();
+  const dot = $("#status-dot"), txt = $("#status-text"), banner = $("#banner"), av = $("#avatar");
+  if (!b) {
+    $("#bot-title").textContent = ""; dot.className = "dot"; txt.textContent = none ? "No bots configured" : "";
+    banner.hidden = true; av.hidden = true; return;
+  }
+  const [cls, label] = STATUS[b.status] || ["warn", b.status];
+  $("#bot-title").textContent = "· " + b.name;
+  dot.className = "dot " + cls;
+  txt.textContent = b.status === "online" ? `Online as ${b.user} · ${b.guilds} server(s) · ${b.latency_ms ?? "?"} ms` : label;
+  if (b.avatar) { av.src = b.avatar; av.hidden = false; } else av.hidden = true;
+  const msg = b.status === "no_token" ? "This bot has no token yet. Use “Name & token…” to add one." : b.error;
+  banner.hidden = !msg; banner.textContent = msg || "";
+  $("#bot-name").textContent = b.name;
+  $("#bot-token").textContent = b.has_token ? `saved (ends ${b.token_hint})` : "not set";
+  $("#bot-user").textContent = b.user || "—";
+  const running = ["online", "connecting", "reconnecting"].includes(b.status);
+  $("#bot-start").hidden = running; $("#bot-stop").hidden = !running; $("#bot-restart").hidden = !running;
+  $("#bot-start").disabled = !b.has_token;
+  const inv = $("#bot-invite"); inv.hidden = !b.invite_url; if (b.invite_url) inv.href = b.invite_url;
+  if (b.status === "online" && !discordLoaded) { discordLoaded = true; loadDiscordData(); }
+}
+
+async function pollBots() {
+  try {
+    bots = await api("GET", "/api/bots");
+    if (!current() && bots.length) return selectBot(bots[0].id);
+    renderBots();
+  } catch (e) {
+    $("#status-dot").className = "dot bad"; $("#status-text").textContent = "Dashboard unreachable";
+  }
+}
+
+async function selectBot(id) {
+  botId = id; localStorage.setItem("larpbot.bot", id);
+  lastActivityId = 0; discordLoaded = false; editingQA = null; editingWatch = null;
+  $("#activity").replaceChildren();
+  $("#channel-picker").replaceChildren(h("option", { value: "" }, "Pick a channel to copy its ID…"));
+  $("#channel-list").replaceChildren(); $("#server-emojis").replaceChildren(); $("#server-emojis-box").hidden = true;
+  $("#trigger-channel").value = "";
+  for (const f of ["#qa-form", "#watch-form", "#text-form", "#image-form", "#reaction-form"]) $(f).reset();
+  $("#qa-submit").textContent = "Add question"; $("#qa-cancel").hidden = true;
+  $("#watch-submit").textContent = "Add person"; $("#watch-cancel").hidden = true;
+  renderBots();
+  try { settings = await api("GET", "/api/settings"); renderSettings(); pollActivity(); }
+  catch (e) { fail(e); }
+}
+
+async function botAction(path, msg) {
+  try { await api("POST", `/api/bots/${botId}/${path}`); toast(msg); } catch (e) { fail(e); }
+  pollBots();
+}
+$("#bot-start").addEventListener("click", () => botAction("start", "Starting…"));
+$("#bot-stop").addEventListener("click", () => botAction("stop", "Stopped"));
+$("#bot-restart").addEventListener("click", () => { discordLoaded = false; botAction("restart", "Restarting…"); });
+$("#bot-delete").addEventListener("click", async () => {
+  const b = current(); if (!b) return;
+  if (!confirm(`Delete “${b.name}”? It stops, and its settings move to data/deleted/ in case you need them back.`)) return;
+  try { await api("DELETE", `/api/bots/${b.id}`); toast("Deleted"); botId = null; } catch (e) { fail(e); }
+  pollBots();
+});
+
+for (const btn of $$("[data-close]")) btn.addEventListener("click", () => btn.closest("dialog").close());
+
+$("#bot-edit").addEventListener("click", () => {
+  const b = current(); if (!b) return;
+  $("#edit-name").value = b.name; $("#edit-token").value = ""; $("#edit-autostart").checked = b.autostart;
+  $("#edit-dialog").showModal();
+});
+$("#edit-form").addEventListener("submit", async e => {
+  e.preventDefault();
+  const body = { name: $("#edit-name").value, autostart: $("#edit-autostart").checked };
+  if ($("#edit-token").value.trim()) body.token = $("#edit-token").value.trim();
+  try {
+    await api("PATCH", `/api/bots/${botId}`, body); $("#edit-dialog").close();
+    toast(body.token ? "Saved, connecting with the new token" : "Saved"); discordLoaded = false;
+  } catch (err) { fail(err); }
+  pollBots();
+});
+
+function openAdd() {
+  $("#add-form").reset();
+  $("#add-dialog").showModal(); $("#add-name").focus();
+}
+for (const el of $$(".add-bot")) el.addEventListener("click", openAdd);
+$("#add-form").addEventListener("submit", async e => {
+  e.preventDefault();
+  const name = $("#add-name").value.trim(), token = $("#add-token").value.trim();
+  const btn = $("#add-submit"); btn.disabled = true;
+  try {
+    const created = await api("POST", "/api/bots", { name, token, start: true });
+    toast("Bot added");
+    $("#add-dialog").close();
+    await pollBots(); await selectBot(created.id);
+  } catch (err) { fail(err); }
+  finally { btn.disabled = false; }
+});
+
+// ---------- activity ----------
+const fmtTime = ts => new Date(ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+async function pollActivity() {
+  try {
+    const items = await api("GET", `/api/activity?after=${lastActivityId}`);
+    const ul = $("#activity");
+    if (lastActivityId === 0) ul.replaceChildren();
+    for (const a of items) {
+      lastActivityId = Math.max(lastActivityId, a.id);
+      const where = [a.guild, a.channel].filter(Boolean).join(" › ");
+      ul.prepend(h("li", { class: a.ok ? "" : "fail" },
+        h("span", { class: "time" }, fmtTime(a.ts)),
+        h("span", { class: "kind" }, a.kind + ({ manual: "*", mention: "@", qa: "?", mirror: "=", watch: "!" }[a.source] || "")),
+        h("span", {}, h("span", { class: "what" }, a.detail), where ? h("div", { class: "where" }, where) : null)));
+    }
+    while (ul.children.length > 200) ul.lastChild.remove();
+    if (!ul.children.length) ul.append(h("li", { class: "empty" }, "Nothing yet. * = triggered from the dashboard, @ = answered a ping, ? = answered a question, = copied a reaction, ! = someone else was pinged."));
+    else $$(".empty", ul).forEach(e => e.remove());
+  } catch { /* status poll reports connectivity */ }
+}
+$("#clear-activity").addEventListener("click", async () => {
+  try { await api("DELETE", "/api/activity"); lastActivityId = 0; $("#activity").replaceChildren(); pollActivity(); }
+  catch (e) { fail(e); }
+});
+
+// ---------- boot ----------
+(async () => {
+  try { const m = await api("GET", "/api/meta"); $("#pw-banner").hidden = m.password_set; } catch {}
+  await pollBots();
+  if (botId && current()) await selectBot(botId);
+  setInterval(pollBots, 5000);
+  setInterval(() => { if (current()) pollActivity(); }, 3000);
+})();
