@@ -70,7 +70,6 @@ input[type=range] { accent-color: var(--accent); padding: 0; border: 0; backgrou
   overflow: hidden; color: #fff; border: 0; font: inherit; text-align: left; background: var(--surface); transition: transform .12s ease; }
 .tile.wide { grid-column: span 2; aspect-ratio: auto; }
 button.tile, label.tile { cursor: pointer; }
-button.tile:active, label.tile:active { transform: scale(.97); }
 .tile .big { font-size: clamp(36px, 4.4vw, 52px); font-weight: 300; line-height: 1; }
 .tile .big small { font-size: .45em; margin-left: 2px; }
 .t-label { font-size: 13px; }
@@ -231,5 +230,57 @@ details summary { cursor: pointer; color: var(--muted); font-size: 14px; margin-
   .activity .kind { grid-column: 2; grid-row: 1; }
   .activity li > span:last-child { grid-column: 1 / -1; }
 }
-@media (prefers-reduced-motion: reduce) { .tile, .check input::after { transition: none; } }
 button.chip { border: 0; color: inherit; font: inherit; font-size: 20px; }
+
+/* ---------- status tile faces (the live tile flips between them) ---------- */
+.t-status .face { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: space-between; gap: 8px; }
+.t-status:not(.show-b) .face-b, .t-status.show-b .face-a { display: none; }
+.face-b .big small { font-size: .4em; margin-left: 6px; }
+
+/* ---------- footer ---------- */
+.site-foot { max-width: 1440px; margin: 0 auto; padding: 0 var(--pad) 40px; }
+.site-foot .check { max-width: 420px; border-top: 1px solid var(--line); padding-top: 12px; }
+.site-foot .hint { margin: 4px 0 0; }
+
+/* ---------- motion (Windows 8 / Windows Phone style) ----------
+   Everything below is switched off when <html> has .reduce-motion. That class starts out matching the
+   device's "reduce motion" setting and can be changed with the switch at the bottom of the page. */
+:root { --ease-out: cubic-bezier(.1, .9, .2, 1); }
+
+/* Turnstile: tiles swing in from their left edge, column by column (delay set in app.js). */
+@keyframes tile-in {
+  from { opacity: 0; transform: perspective(1000px) translateX(36px) rotateY(-75deg); }
+  to   { opacity: 1; transform: none; }
+}
+.tiles.enter > .tile { transform-origin: left center; animation: tile-in .55s var(--ease-out) var(--d, 0ms) both; }
+
+/* Page sections slide in from the right with a slight turn. */
+@keyframes page-in {
+  from { opacity: 0; transform: perspective(1400px) translateX(70px) rotateY(-10deg); }
+  to   { opacity: 1; transform: none; }
+}
+.page.enter .hub > .panel, .page.enter > .lists, .page.enter > .activity-panel {
+  transform-origin: left center; animation: page-in .6s var(--ease-out) var(--d, 0ms) both;
+}
+.pane.enter { animation: page-in .45s var(--ease-out) both; }
+.empty-state:not([hidden]) { animation: page-in .6s var(--ease-out) both; }
+
+/* Dialogs swing down from the top edge, the toast rises from the bottom. */
+@keyframes dlg-in {
+  from { opacity: 0; transform: perspective(1200px) rotateX(-28deg) translateY(-24px); }
+  to   { opacity: 1; transform: none; }
+}
+@keyframes fade-in { from { opacity: 0; } }
+@keyframes toast-in { from { transform: translateY(100%); } }
+.dlg[open] { transform-origin: top center; animation: dlg-in .4s var(--ease-out); }
+.dlg[open]::backdrop { animation: fade-in .25s ease-out; }
+.toast:not([hidden]) { animation: toast-in .3s var(--ease-out); }
+
+/* Press tilt: the side you press sinks in (angles set in app.js). */
+.tile, .btn, .chip.add, .pivot-item, .subpivot button { transition: transform .2s var(--ease-out), background-color .12s, color .12s, border-color .12s; }
+.pressed { transform: perspective(600px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)) scale(.97) !important; transition: transform .07s ease-out !important; }
+
+html.reduce-motion *, html.reduce-motion *::before, html.reduce-motion *::after, html.reduce-motion *::backdrop {
+  animation: none !important; transition: none !important;
+}
+html.reduce-motion .pressed { transform: none !important; }

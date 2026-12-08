@@ -6,6 +6,14 @@
   <meta name="theme-color" content="#1d1d1d">
   <title>LarpBot dashboard</title>
   <link rel="stylesheet" href="/static/style.css">
+  <script>
+    // Apply the reduce-motion choice before anything draws, so nothing animates by mistake.
+    try {
+      var m = localStorage.getItem("larpbot.motion");
+      if (m ? m === "reduce" : matchMedia("(prefers-reduced-motion: reduce)").matches)
+        document.documentElement.classList.add("reduce-motion");
+    } catch (e) {}
+  </script>
 </head>
 <body>
 <header class="top">
@@ -38,16 +46,22 @@
 <main id="main" class="page">
   <section class="tiles" aria-label="Overview">
     <div class="tile wide t-status" id="tile-status">
-      <div class="who">
-        <span class="avatar"><img id="avatar" alt="" hidden><span id="avatar-initial"></span></span>
-        <div class="who-text">
-          <div id="bot-name" class="t-name"></div>
-          <div id="bot-user" class="t-sub">—</div>
+      <div class="face face-a">
+        <div class="who">
+          <span class="avatar"><img id="avatar" alt="" hidden><span id="avatar-initial"></span></span>
+          <div class="who-text">
+            <div id="bot-name" class="t-name"></div>
+            <div id="bot-user" class="t-sub">—</div>
+          </div>
+        </div>
+        <div class="t-foot">
+          <span><span id="bot-servers"></span> <span id="bot-token" class="t-token"></span></span>
+          <strong id="bot-state"></strong>
         </div>
       </div>
-      <div class="t-foot">
-        <span><span id="bot-servers"></span> <span id="bot-token" class="t-token"></span></span>
-        <strong id="bot-state"></strong>
+      <div class="face face-b" aria-hidden="true">
+        <span class="big"><span id="b-guilds">0</span><small id="b-guilds-label">servers</small></span>
+        <div class="t-foot"><span id="b-latency"></span><strong>online</strong></div>
       </div>
     </div>
     <label class="tile t-master" id="master-wrap" title="Turn random replies, images and reactions on or off for this bot">
@@ -236,6 +250,11 @@
     <ul id="activity" class="activity"></ul>
   </section>
 </main>
+
+<footer class="site-foot">
+  <label class="check"><input type="checkbox" id="reduce-motion"><span>Reduce motion</span></label>
+  <p class="hint">Turns off the tile and page animations. Starts out matching your device's setting.</p>
+</footer>
 
 <dialog id="add-dialog" class="dlg">
   <form id="add-form" method="dialog">

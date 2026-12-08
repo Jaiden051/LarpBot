@@ -50,6 +50,86 @@ function emojiNode(value) {
   return document.createTextNode(value);
 }
 
+// ---------- motion ----------
+// <html class="reduce-motion"> turns every animation off. index.html sets it before the page draws, from the
+// saved choice or, if there is none, the device's "reduce motion" setting. The switch in the footer saves a choice.
+const root = document.documentElement;
+const motionOn = () => !root.classList.contains("reduce-motion");
+const deviceReduce = matchMedia("(prefers-reduced-motion: reduce)");
+function setReduceMotion(on) {
+  root.classList.toggle("reduce-motion", on); $("#reduce-motion").checked = on;
+  if (on) $("#tile-status").classList.remove("show-b");
+}
+setReduceMotion(!motionOn());
+$("#reduce-motion").addEventListener("change", e => {
+  localStorage.setItem("larpbot.motion", e.target.checked ? "reduce" : "full");
+  setReduceMotion(e.target.checked);
+});
+deviceReduce.addEventListener?.("change", () => { if (!localStorage.getItem("larpbot.motion")) setReduceMotion(deviceReduce.matches); });
+
+// Replay an entrance animation by toggling a class. Only called on page load, bot switch and pane
+// switch, never from the status/activity polls, so polling never replays anything.
+const enterTimers = new WeakMap();
+function playEnter(el, ms) {
+  clearTimeout(enterTimers.get(el));
+  el.classList.remove("enter");
+  if (!motionOn()) return;
+  void el.offsetWidth; // restart the animation
+  el.classList.add("enter");
+  enterTimers.set(el, setTimeout(() => el.classList.remove("enter"), ms));
+}
+function playPageEnter() {
+  if (!motionOn() || $("#main").hidden) return;
+  const tiles = $(".tiles"), box = tiles.getBoundingClientRect();
+  let last = 0;
+  // Windows 8 turnstile: tiles further right and lower start later.
+  for (const t of tiles.children) {
+    const r = t.getBoundingClientRect();
+    const d = Math.min(420, Math.round((r.left - box.left) * 0.32 + (r.top - box.top) * 0.12));
+    t.style.setProperty("--d", d + "ms"); last = Math.max(last, d);
+  }
+  const sections = [...$$(".hub > .panel"), $(".lists"), $(".activity-panel")];
+  sections.forEach((el, i) => el.style.setProperty("--d", (last + 80 + i * 60) + "ms"));
+  playEnter(tiles, last + 700);
+  playEnter($("#main"), last + 80 + sections.length * 60 + 700);
+}
+
+// Live tile flip (rotate on the horizontal axis). The content changes while the tile is edge-on.
+const flips = new WeakMap();
+function flipTile(el, update) {
+  const busy = flips.get(el);
+  if (busy) { if (busy.swapped) update(); else busy.update = update; return; }
+  if (!motionOn() || document.hidden || !el.animate) { update(); return; }
+  const job = { update, swapped: false }; flips.set(el, job);
+  const p = "perspective(800px) ";
+  el.animate([{ transform: p + "rotateX(0)" }, { transform: p + "rotateX(90deg)" }], { duration: 200, easing: "cubic-bezier(.6,0,1,1)" })
+    .finished.then(() => {
+      job.swapped = true; job.update();
+      return el.animate([{ transform: p + "rotateX(-90deg)" }, { transform: p + "rotateX(0)" }], { duration: 380, easing: "cubic-bezier(0,0,.2,1)" }).finished;
+    })
+    .catch(() => { if (!job.swapped) job.update(); })
+    .finally(() => flips.delete(el));
+}
+
+// Press tilt: the part of a tile or button under your finger sinks in, like Windows Phone.
+const TILT = "button.tile, label.tile, .gallery .tile, .btn, .chip.add, .pivot-item, .pivot-add, .subpivot button";
+let pressedEl = null;
+function release() { if (pressedEl) { pressedEl.classList.remove("pressed"); pressedEl = null; } }
+document.addEventListener("pointerdown", e => {
+  release();
+  if (!motionOn() || e.button !== 0) return;
+  const el = e.target.closest(TILT);
+  if (!el || el.disabled) return;
+  const r = el.getBoundingClientRect();
+  const x = (e.clientX - r.left) / r.width - 0.5, y = (e.clientY - r.top) / r.height - 0.5;
+  const max = Math.min(12, Math.max(3, 1600 / Math.max(r.width, r.height)));
+  el.style.setProperty("--ry", (x * 2 * max).toFixed(2) + "deg");
+  el.style.setProperty("--rx", (-y * 2 * max).toFixed(2) + "deg");
+  el.classList.add("pressed"); pressedEl = el;
+});
+for (const ev of ["pointerup", "pointercancel", "dragstart"]) document.addEventListener(ev, release);
+document.addEventListener("pointerout", e => { if (pressedEl && e.target === pressedEl && !pressedEl.contains(e.relatedTarget)) release(); });
+
 // ---------- settings ----------
 async function patch(changes, quiet = false) {
   try { settings = await api("PATCH", "/api/settings", changes); renderTiles(); if (!quiet) toast("Saved"); }
@@ -58,15 +138,22 @@ async function patch(changes, quiet = false) {
 
 // ---------- live tiles ----------
 const fmtNum = v => (v === undefined || v === null || v === "") ? "–" : String(+v);
+let liveReady = false; // false while a bot's page is first drawn, so its tiles don't flip on arrival
 function renderTiles() {
   if (!settings) return;
   for (const el of $$("[data-show]")) el.textContent = fmtNum(settings[el.dataset.show]);
-  for (const el of $$("[data-count]")) el.textContent = (settings[el.dataset.count] || []).length;
+  for (const el of $$("[data-count]")) {
+    const v = String((settings[el.dataset.count] || []).length);
+    if (el.textContent === v) continue;
+    if (liveReady) flipTile(el.closest(".tile"), () => (el.textContent = v)); else el.textContent = v;
+  }
 }
 
 // ---------- sub-pivot (response lists) ----------
 function showPane(name) {
   if (!$(`#pane-${name}`)) name = "texts";
+  const pane = $(`#pane-${name}`);
+  if (pane.hidden && liveReady) playEnter(pane, 600);
   localStorage.setItem("larpbot.pane", name);
   for (const b of $$("#subpivot button")) {
     const on = b.dataset.pane === name;
@@ -77,7 +164,7 @@ function showPane(name) {
 for (const b of $$("#subpivot button")) b.addEventListener("click", () => showPane(b.dataset.pane));
 for (const t of $$(".t-count")) t.addEventListener("click", () => {
   showPane(t.dataset.pane);
-  $("#subpivot").scrollIntoView({ behavior: "smooth", block: "start" });
+  $("#subpivot").scrollIntoView({ behavior: motionOn() ? "smooth" : "auto", block: "start" });
 });
 showPane(localStorage.getItem("larpbot.pane") || "texts");
 
@@ -354,7 +441,14 @@ function renderBots() {
   txt.textContent = b.status === "online" ? `Online as ${b.user} · ${b.guilds} server(s) · ${b.latency_ms ?? "?"} ms` : label;
   if (b.avatar) { if (av.getAttribute("src") !== b.avatar) av.src = b.avatar; av.hidden = false; } else av.hidden = true;
   $("#avatar-initial").textContent = b.avatar ? "" : (b.name || "?").trim().charAt(0).toUpperCase();
-  $("#tile-status").dataset.state = cls;
+  const st = $("#tile-status");
+  if (st.dataset.state && st.dataset.state !== cls && st.dataset.bot === b.id) flipTile(st, () => (st.dataset.state = cls));
+  else st.dataset.state = cls;
+  st.dataset.bot = b.id;
+  if (b.status !== "online") st.classList.remove("show-b");
+  $("#b-guilds").textContent = b.guilds ?? 0;
+  $("#b-guilds-label").textContent = b.guilds === 1 ? "server" : "servers";
+  $("#b-latency").textContent = `${b.user || ""} · ${b.latency_ms ?? "?"} ms`;
   $("#bot-state").textContent = label.toLowerCase();
   $("#bot-servers").textContent = b.status === "online" ? `in ${b.guilds} server${b.guilds === 1 ? "" : "s"} · ${b.latency_ms ?? "?"} ms` : "";
   const msg = b.status === "no_token" ? "This bot has no token yet. Use “Name & token…” to add one." : b.error;
@@ -381,7 +475,8 @@ async function pollBots() {
 
 async function selectBot(id) {
   botId = id; localStorage.setItem("larpbot.bot", id);
-  lastActivityId = 0; discordLoaded = false; editingQA = null; editingWatch = null;
+  lastActivityId = 0; discordLoaded = false; editingQA = null; editingWatch = null; liveReady = false;
+  $("#tile-status").classList.remove("show-b");
   $("#activity").replaceChildren();
   $("#channel-picker").replaceChildren(h("option", { value: "" }, "Pick a channel to copy its ID…"));
   $("#channel-list").replaceChildren(); $("#server-emojis").replaceChildren(); $("#server-emojis-box").hidden = true;
@@ -391,7 +486,11 @@ async function selectBot(id) {
   $("#qa-submit").textContent = "Add question"; $("#qa-cancel").hidden = true;
   $("#watch-submit").textContent = "Add person"; $("#watch-cancel").hidden = true;
   renderBots();
-  try { settings = await api("GET", "/api/settings"); renderSettings(); pollActivity(); }
+  try {
+    settings = await api("GET", "/api/settings");
+    if (id !== botId) return; // another bot was picked while this one loaded
+    renderSettings(); playPageEnter(); liveReady = true; pollActivity();
+  }
   catch (e) { fail(e); }
 }
 
@@ -466,20 +565,25 @@ async function loadDiscordData() {
 }
 
 // ---------- activity ----------
-function setLatest(a) {
-  if (!a) { $("#latest").textContent = "Nothing yet"; $("#latest-when").textContent = ""; return; }
-  $("#latest").textContent = a.detail;
-  $("#latest-when").textContent = [fmtTime(a.ts), a.channel ? `#${a.channel}` : "", a.ok ? "" : "failed"].filter(Boolean).join(" · ");
+function setLatest(a, flip = false) {
+  const show = () => {
+    if (!a) { $("#latest").textContent = "Nothing yet"; $("#latest-when").textContent = ""; return; }
+    $("#latest").textContent = a.detail;
+    $("#latest-when").textContent = [fmtTime(a.ts), a.channel ? `#${a.channel}` : "", a.ok ? "" : "failed"].filter(Boolean).join(" · ");
+  };
+  if (flip) flipTile($("#latest").closest(".tile"), show); else show();
 }
 const fmtTime = ts => new Date(ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 async function pollActivity() {
   try {
     const items = await api("GET", `/api/activity?after=${lastActivityId}`);
     const ul = $("#activity");
-    if (lastActivityId === 0) { ul.replaceChildren(); setLatest(null); }
+    const fresh = lastActivityId === 0;
+    if (fresh) { ul.replaceChildren(); setLatest(null); }
+    // Flip the "latest activity" tile once when something new arrives, but not when a bot's log first loads.
+    if (items.length) setLatest(items[items.length - 1], !fresh && liveReady);
     for (const a of items) {
       lastActivityId = Math.max(lastActivityId, a.id);
-      setLatest(a);
       const where = [a.guild, a.channel].filter(Boolean).join(" › ");
       ul.prepend(h("li", { class: a.ok ? "" : "fail" },
         h("span", { class: "time" }, fmtTime(a.ts)),
@@ -500,7 +604,12 @@ $("#clear-activity").addEventListener("click", async () => {
 (async () => {
   try { const m = await api("GET", "/api/meta"); $("#pw-banner").hidden = m.password_set; } catch {}
   await pollBots();
-  if (botId && current()) await selectBot(botId);
+  if (botId && current() && !settings) await selectBot(botId); // pollBots may already have picked one
   setInterval(pollBots, 5000);
   setInterval(() => { if (current()) pollActivity(); }, 3000);
+  // The status tile is a live tile: while the bot is online it flips between the bot and its server count.
+  setInterval(() => {
+    const st = $("#tile-status"), b = current();
+    if (b?.status === "online" && motionOn() && liveReady) flipTile(st, () => st.classList.toggle("show-b"));
+  }, 7000);
 })();
