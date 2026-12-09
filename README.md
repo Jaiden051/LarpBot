@@ -2,8 +2,6 @@
 
 A self-hosted Discord bot manager. Run any number of bots from one Docker container and control them all from a local web dashboard. Each bot can randomly chime in with text, images, GIFs and reactions, answer when it's pinged, reply to set questions, react when certain people are pinged, and copy a chosen user's reactions. Every setting changes live, with no restarts.
 
-![The LarpBot dashboard with the cobalt accent: live tiles for status, the on/off switch, probabilities, counts, cooldowns and the latest activity, with settings, test buttons, responses and the activity log below](docs/dashboard.png)
-
 ## Features
 
 - **Many bots, one container.** Add bots from the dashboard, paste their tokens, and start, stop or restart each one on its own.
