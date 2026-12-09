@@ -478,7 +478,7 @@ function renderBots() {
   const msg = b.status === "no_token" ? "This bot has no token yet. Use “Name & token…” to add one." : b.error;
   banner.hidden = !msg; banner.textContent = msg || "";
   $("#bot-name").textContent = b.name;
-  $("#bot-token").textContent = b.has_token ? `token …${b.token_hint}` : "";
+  $("#bot-token").textContent = b.has_token ? `token ${b.token_hint}` : "";
   $("#bot-user").textContent = b.user || "not connected";
   const running = ["online", "connecting", "reconnecting"].includes(b.status);
   $("#bot-start").hidden = running; $("#bot-stop").hidden = !running; $("#bot-restart").hidden = !running;
