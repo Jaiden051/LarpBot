@@ -67,6 +67,30 @@ $("#reduce-motion").addEventListener("change", e => {
 });
 deviceReduce.addEventListener?.("change", () => { if (!localStorage.getItem("larpbot.motion")) setReduceMotion(deviceReduce.matches); });
 
+// ---------- colors ----------
+// <html data-accent="..."> picks the accent color and <html data-bg="black"> the AMOLED background (see style.css).
+// index.html applies the saved choices before the page draws; these controls in the footer change and save them.
+const ACCENTS = ["cobalt", "magenta", "emerald", "orange", "violet"];
+function setAccent(name) {
+  if (!ACCENTS.includes(name)) name = "cobalt";
+  if (name === "cobalt") delete root.dataset.accent; else root.dataset.accent = name;
+  const r = document.querySelector(`#accent-picker input[value="${name}"]`); if (r) r.checked = true;
+}
+function setBlackBg(on) {
+  if (on) root.dataset.bg = "black"; else delete root.dataset.bg;
+  $("#amoled").checked = on;
+  document.querySelector("meta[name=theme-color]").content = on ? "#000000" : "#1d1d1d";
+}
+setAccent(root.dataset.accent || "cobalt");
+setBlackBg(root.dataset.bg === "black");
+$("#accent-picker").addEventListener("change", e => {
+  if (e.target.name !== "accent") return;
+  localStorage.setItem("larpbot.accent", e.target.value); setAccent(e.target.value);
+});
+$("#amoled").addEventListener("change", e => {
+  localStorage.setItem("larpbot.bg", e.target.checked ? "black" : "grey"); setBlackBg(e.target.checked);
+});
+
 // Replay an entrance animation by toggling a class. Only called on page load, bot switch and pane
 // switch, never from the status/activity polls, so polling never replays anything.
 const enterTimers = new WeakMap();

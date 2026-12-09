@@ -1,8 +1,8 @@
 /* LarpBot dashboard: Metro-style (flat tiles, bold color, light oversized type). */
 :root {
-  --bg: #1d1d1d; --surface: #2b2b2b; --surface-2: #333; --line: #3d3d3d;
+  --bg: #1d1d1d; --surface: #2b2b2b; --surface-2: #333; --surface-3: #3a3a3a; --line: #3d3d3d;
   --text: #fff; --muted: #b5b5b5; --dim: #8f8f8f;
-  --accent: #0050ef; --accent-2: #003fc0;
+  --accent: #0050ef; --accent-2: color-mix(in srgb, var(--accent) 78%, #000);
   --magenta: #d80073; --teal: #00807f; --orange: #b34700; --green: #2d7d1a;
   --violet: #6a00ff; --steel: #4d5b69; --crimson: #a20025; --amber: #c98a00;
   --gap: 8px;
@@ -93,7 +93,7 @@ button.tile, label.tile { cursor: pointer; }
 .t-foot { display: flex; justify-content: space-between; align-items: flex-end; gap: 10px; font-size: 13px; }
 .t-token { opacity: .85; }
 
-.t-master { background: #3a3a3a; }
+.t-master { background: var(--surface-3); }
 .t-master input { position: absolute; opacity: 0; width: 1px; height: 1px; min-height: 0; pointer-events: none; }
 .t-master .on-text { display: none; }
 .t-master:has(input:checked) { background: var(--magenta); }
@@ -165,7 +165,7 @@ h2 .btn { margin-left: auto; }
 .qa-item ul { margin: 4px 0 0; padding-left: 18px; color: var(--muted); overflow-wrap: anywhere; }
 
 .dropzone { display: block; border: 2px dashed var(--dim); padding: 22px 16px; text-align: center; color: var(--muted); cursor: pointer; margin-bottom: 14px; }
-.dropzone.over { border-color: var(--accent); color: #fff; background: rgba(0,80,239,.15); }
+.dropzone.over { border-color: var(--accent); color: #fff; background: color-mix(in srgb, var(--accent) 15%, transparent); }
 .gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(45%, 150px), 1fr)); gap: var(--gap); }
 .gallery .tile { aspect-ratio: auto; padding: 0; display: block; background: var(--surface); }
 .gallery .tile img { width: 100%; aspect-ratio: 1; object-fit: cover; display: block; }
@@ -237,10 +237,30 @@ button.chip { border: 0; color: inherit; font: inherit; font-size: 20px; }
 .t-status:not(.show-b) .face-b, .t-status.show-b .face-a { display: none; }
 .face-b .big small { font-size: .4em; margin-left: 6px; }
 
+/* ---------- themes ----------
+   Windows 8 style accent colors (html[data-accent]) and an AMOLED background (html[data-bg=black]).
+   Cobalt and the grey background are the defaults in :root above. */
+html[data-accent=magenta] { --accent: #d80073; }
+html[data-accent=emerald] { --accent: #008a00; }
+html[data-accent=orange]  { --accent: #c9480e; }
+html[data-accent=violet]  { --accent: #6a00ff; }
+html[data-bg=black] { --bg: #000; --surface: #141414; --surface-2: #1f1f1f; --surface-3: #262626; --line: #2a2a2a; }
+
 /* ---------- footer ---------- */
-.site-foot { max-width: 1440px; margin: 0 auto; padding: 0 var(--pad) 40px; }
-.site-foot .check { max-width: 420px; border-top: 1px solid var(--line); padding-top: 12px; }
+.site-foot { max-width: 1440px; margin: 0 auto; padding: 0 var(--pad) 40px;
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 8px 48px; }
+.foot-item { border-top: 1px solid var(--line); padding-top: 12px; min-width: 0; }
 .site-foot .hint { margin: 4px 0 0; }
+.swatches { border: 0; margin: 0; padding: 0; min-width: 0; display: flex; flex-wrap: wrap; gap: var(--gap); }
+.swatches legend { padding: 0; margin-bottom: 8px; }
+.swatch { position: relative; width: 44px; height: 44px; background: var(--sw); cursor: pointer; }
+.swatch input { position: absolute; opacity: 0; width: 1px; height: 1px; min-height: 0; margin: 0; pointer-events: none; }
+.swatch span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.swatch:has(input:checked) { outline: 3px solid #fff; outline-offset: 2px; }
+.swatch:has(input:checked)::after { content: ""; position: absolute; left: 15px; top: 9px; width: 10px; height: 18px;
+  border: solid #fff; border-width: 0 3px 3px 0; transform: rotate(45deg); }
+.swatch:has(input:focus-visible) { outline: 2px dashed #fff; outline-offset: 2px; }
+.swatch:hover { filter: brightness(1.15); }
 
 /* ---------- motion (Windows 8 / Windows Phone style) ----------
    Everything below is switched off when <html> has .reduce-motion. That class starts out matching the

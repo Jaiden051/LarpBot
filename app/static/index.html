@@ -12,6 +12,10 @@
       var m = localStorage.getItem("larpbot.motion");
       if (m ? m === "reduce" : matchMedia("(prefers-reduced-motion: reduce)").matches)
         document.documentElement.classList.add("reduce-motion");
+      // Same for the color choices, so the page never flashes the default theme first.
+      var a = localStorage.getItem("larpbot.accent"), b = localStorage.getItem("larpbot.bg");
+      if (a) document.documentElement.dataset.accent = a;
+      if (b === "black") { document.documentElement.dataset.bg = "black"; document.querySelector('meta[name=theme-color]').content = "#000000"; }
     } catch (e) {}
   </script>
 </head>
@@ -252,8 +256,24 @@
 </main>
 
 <footer class="site-foot">
-  <label class="check"><input type="checkbox" id="reduce-motion"><span>Reduce motion</span></label>
-  <p class="hint">Turns off the tile and page animations. Starts out matching your device's setting.</p>
+  <div class="foot-item">
+    <fieldset class="swatches" id="accent-picker">
+      <legend class="caps">Accent color</legend>
+      <label class="swatch" style="--sw:#0050ef" title="Cobalt"><input type="radio" name="accent" value="cobalt"><span>Cobalt</span></label>
+      <label class="swatch" style="--sw:#d80073" title="Magenta"><input type="radio" name="accent" value="magenta"><span>Magenta</span></label>
+      <label class="swatch" style="--sw:#008a00" title="Emerald"><input type="radio" name="accent" value="emerald"><span>Emerald</span></label>
+      <label class="swatch" style="--sw:#c9480e" title="Orange"><input type="radio" name="accent" value="orange"><span>Orange</span></label>
+      <label class="swatch" style="--sw:#6a00ff" title="Violet"><input type="radio" name="accent" value="violet"><span>Violet</span></label>
+    </fieldset>
+  </div>
+  <div class="foot-item">
+    <label class="check"><input type="checkbox" id="amoled"><span>Pure black background</span></label>
+    <p class="hint">Uses true black instead of grey. Looks sharper and saves battery on OLED screens.</p>
+  </div>
+  <div class="foot-item">
+    <label class="check"><input type="checkbox" id="reduce-motion"><span>Reduce motion</span></label>
+    <p class="hint">Turns off the tile and page animations. Starts out matching your device's setting.</p>
+  </div>
 </footer>
 
 <dialog id="add-dialog" class="dlg">
