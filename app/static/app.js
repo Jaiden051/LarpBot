@@ -70,7 +70,7 @@ deviceReduce.addEventListener?.("change", () => { if (!localStorage.getItem("lar
 // ---------- colors ----------
 // <html data-accent="..."> picks the accent color and <html data-bg="black"> the AMOLED background (see style.css).
 // index.html applies the saved choices before the page draws; these controls in the footer change and save them.
-const ACCENTS = ["cobalt", "magenta", "emerald", "orange", "violet"];
+const ACCENTS = ["cobalt", "magenta", "emerald", "orange", "violet", "red"];
 function setAccent(name) {
   if (!ACCENTS.includes(name)) name = "cobalt";
   if (name === "cobalt") delete root.dataset.accent; else root.dataset.accent = name;

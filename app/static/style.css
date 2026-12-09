@@ -244,6 +244,7 @@ html[data-accent=magenta] { --accent: #d80073; }
 html[data-accent=emerald] { --accent: #008a00; }
 html[data-accent=orange]  { --accent: #c9480e; }
 html[data-accent=violet]  { --accent: #6a00ff; }
+html[data-accent=red]     { --accent: #e51400; }
 html[data-bg=black] { --bg: #000; --surface: #141414; --surface-2: #1f1f1f; --surface-3: #262626; --line: #2a2a2a; }
 
 /* ---------- footer ---------- */
