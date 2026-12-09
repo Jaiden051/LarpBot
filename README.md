@@ -13,7 +13,7 @@ A self-hosted Discord bot manager. Run any number of bots from one Docker contai
 - **Watched pings.** Reply when specific people are @mentioned, but not when they're just replied to.
 - **Reaction mirroring.** Copy the reactions of chosen users.
 - **Safeguards.** A master on/off switch per bot, a channel allowlist and blocklist, an option to ignore other bots, and bot messages never ping anyone.
-- **Dashboard.** A Metro-style tile dashboard that works on desktops, tablets and phones, with built-in test buttons, a live activity log, drag-and-drop image uploads, a server emoji picker and a one-click invite link.
+- **Dashboard.** A Metro-style tile dashboard that works on desktops, tablets and phones, with built-in test buttons, a live activity log, drag-and-drop image uploads, a server emoji picker and a one-click invite link. Tiles and pages animate in the Windows 8 / Windows Phone style; a **Reduce motion** switch at the bottom of the page turns that off (it defaults to your device's setting).
 - **Everything persists** in one `data` folder.
 
 Built with Python 3.12, [discord.py](https://github.com/Rapptz/discord.py) and [FastAPI](https://fastapi.tiangolo.com/). The dashboard is plain HTML/CSS/JS with no build step.
