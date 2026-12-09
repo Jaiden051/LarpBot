@@ -2,7 +2,7 @@
 
 A self-hosted Discord bot manager. Run any number of bots from one Docker container and control them all from a local web dashboard. Each bot can randomly chime in with text, images, GIFs and reactions, answer when it's pinged, reply to set questions, react when certain people are pinged, and copy a chosen user's reactions. Every setting changes live, with no restarts.
 
-![The LarpBot dashboard: live tiles for status, the on/off switch, probabilities, counts, cooldowns and the latest activity, with settings below](docs/dashboard.png)
+![The LarpBot dashboard with the cobalt accent: live tiles for status, the on/off switch, probabilities, counts, cooldowns and the latest activity, with settings, test buttons, responses and the activity log below](docs/dashboard.png)
 
 ## Features
 
@@ -13,10 +13,26 @@ A self-hosted Discord bot manager. Run any number of bots from one Docker contai
 - **Watched pings.** Reply when specific people are @mentioned, but not when they're just replied to.
 - **Reaction mirroring.** Copy the reactions of chosen users.
 - **Safeguards.** A master on/off switch per bot, a channel allowlist and blocklist, an option to ignore other bots, and bot messages never ping anyone.
-- **Dashboard.** A Metro-style tile dashboard that works on desktops, tablets and phones, with built-in test buttons, a live activity log, drag-and-drop image uploads, a server emoji picker and a one-click invite link. Tiles and pages animate in the Windows 8 / Windows Phone style; a **Reduce motion** switch at the bottom of the page turns that off (it defaults to your device's setting).
+- **Dashboard.** A Metro-style tile dashboard that works on desktops, tablets and phones, with built-in test buttons, a live activity log, drag-and-drop image uploads, a server emoji picker and a one-click invite link. Tiles and pages animate in the Windows 8 / Windows Phone style; a **Reduce motion** switch at the bottom of the page turns that off (it defaults to your device's setting). Pick one of six accent colors (cobalt, magenta, emerald, orange, violet or red) and switch on a **pure black background** for OLED screens; the dashboard remembers your choices.
 - **Everything persists** in one `data` folder.
 
 Built with Python 3.12, [discord.py](https://github.com/Rapptz/discord.py) and [FastAPI](https://fastapi.tiangolo.com/). The dashboard is plain HTML/CSS/JS with no build step.
+
+## Screenshots
+
+The screenshots use made-up bots and data.
+
+**Magenta accent with the pure black background**
+
+![The dashboard with the magenta accent on a pure black background](docs/dashboard-black.png)
+
+**On a phone** (emerald accent, and orange on pure black)
+
+<p>
+  <img src="docs/phone-emerald.png" alt="The dashboard on a phone with the emerald accent" width="300">
+  &nbsp;
+  <img src="docs/phone-black.png" alt="The dashboard on a phone with the orange accent on a pure black background" width="300">
+</p>
 
 ## Project layout
 
@@ -35,7 +51,7 @@ larpbot/
 │   ├── larpbot.json     # bot list: names and TOKENS
 │   ├── bots/<id>/       # each bot's settings.json and uploads/
 │   └── deleted/         # deleted bots are moved here, not erased
-├── docs/dashboard.png   # screenshot for this README
+├── docs/               # screenshots for this README
 ├── Dockerfile, docker-entrypoint.sh, docker-compose.yml
 ├── requirements.txt, .env.example
 └── README.md
