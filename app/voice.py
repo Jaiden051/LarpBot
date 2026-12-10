@@ -17,6 +17,7 @@ log = logging.getLogger("larpbot.voice")
 TICK = 15                  # seconds between checks of who's in voice
 JOIN_RETRY = 120           # seconds to wait after a failed join before trying that server again
 MANUAL_LEAVE_SNOOZE = 600  # after "leave" in the dashboard, don't auto-join that server for 10 minutes
+RECONNECT_GRACE = 90       # seconds to let discord.py reconnect a dropped voice connection on its own
 
 
 def humans(channel) -> list:
@@ -30,6 +31,7 @@ class VoiceAutopilot:
         self._wake = asyncio.Event()
         self._next_sound: dict[int, float] = {}
         self._snooze: dict[int, float] = {}
+        self._dropped: dict[int, float] = {}  # guild id -> when its voice connection dropped
         self._defaults: list | None = None
         self.pinned: dict[int, int] = {}  # guild id -> voice channel joined from the dashboard
 
@@ -75,7 +77,19 @@ class VoiceAutopilot:
         s = self.store.effective(guild.id)
         auto = s["enabled"] and s["voice_enabled"]
         vc = guild.voice_client
-        current = vc.channel if vc and vc.is_connected() else None
+        if vc is not None and not vc.is_connected():
+            # discord.py is reconnecting (or still handshaking). Starting a new connection now would
+            # cancel its attempt, so leave it alone, and only start over if it stays stuck.
+            since = self._dropped.setdefault(guild.id, time.monotonic())
+            if time.monotonic() - since < RECONNECT_GRACE:
+                return
+            self._dropped.pop(guild.id, None)
+            await vc.disconnect(force=True)
+            self.activity.add("voice", "Voice connection was stuck reconnecting, so it was reset",
+                              ok=False, guild=guild.name, guild_id=str(guild.id), source="voice")
+            return
+        self._dropped.pop(guild.id, None)
+        current = vc.channel if vc else None
 
         target = None
         pinned = self.pinned.get(guild.id)
@@ -143,7 +157,7 @@ class VoiceAutopilot:
         if guild.voice_client is not None:  # a half-open connection left over from a drop
             await guild.voice_client.disconnect(force=True)
         try:
-            await channel.connect(self_deaf=False, timeout=20, reconnect=True)
+            await channel.connect(self_deaf=False, timeout=30, reconnect=True)
         except (discord.ClientException, asyncio.TimeoutError, RuntimeError, discord.HTTPException) as exc:
             self._snooze[guild.id] = time.monotonic() + JOIN_RETRY
             self.activity.add("voice", f"Couldn't join 🔊{channel.name}: {exc or type(exc).__name__}",
@@ -192,7 +206,7 @@ class VoiceAutopilot:
 
     async def play_random(self, guild: discord.Guild, s: dict, source: str) -> bool:
         vc = guild.voice_client
-        if vc is None or vc.is_playing():
+        if vc is None or not vc.is_connected() or vc.is_playing():
             return False
         can_board = vc.channel.permissions_for(guild.me).use_soundboard
         pool = await self.sound_pool(guild, s, uploads=s["voice_uploads"],
