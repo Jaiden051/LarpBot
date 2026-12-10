@@ -15,9 +15,14 @@ from .activity import where
 
 log = logging.getLogger("larpbot.voice")
 TICK = 15                  # seconds between checks of who's in voice
-JOIN_RETRY = 120           # seconds to wait after a failed join before trying that server again
+JOIN_RETRY = 30            # seconds to wait after a failed join before trying that server again
 MANUAL_LEAVE_SNOOZE = 600  # after "leave" in the dashboard, don't auto-join that server for 10 minutes
 RECONNECT_GRACE = 90       # seconds to let discord.py reconnect a dropped voice connection on its own
+
+
+# All bots run in one process. When several of them joined voice at the same moment (e.g. right after
+# startup), some handshakes stalled and timed out, so voice connections are made one at a time.
+_connect_lock = asyncio.Lock()
 
 
 def humans(channel) -> list:
@@ -157,7 +162,8 @@ class VoiceAutopilot:
         if guild.voice_client is not None:  # a half-open connection left over from a drop
             await guild.voice_client.disconnect(force=True)
         try:
-            await channel.connect(self_deaf=False, timeout=30, reconnect=True)
+            async with _connect_lock:
+                await channel.connect(self_deaf=False, timeout=30, reconnect=True)
         except (discord.ClientException, asyncio.TimeoutError, RuntimeError, discord.HTTPException) as exc:
             self._snooze[guild.id] = time.monotonic() + JOIN_RETRY
             self.activity.add("voice", f"Couldn't join 🔊{channel.name}: {exc or type(exc).__name__}",
