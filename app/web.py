@@ -7,7 +7,7 @@ from typing import Literal
 
 import discord
 from fastapi import APIRouter, Depends, FastAPI, File, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -591,8 +591,17 @@ def create_app(manager: BotManager) -> FastAPI:
 
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
+    # Stamp the CSS/JS links with their file times, so browsers fetch the new files after an update
+    # instead of mixing a cached old stylesheet with new HTML.
+    def versioned_index() -> str:
+        html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+        for name in ("style.css", "app.js"):
+            v = int((STATIC_DIR / name).stat().st_mtime)
+            html = html.replace(f'/static/{name}"', f'/static/{name}?v={v}"')
+        return html
+
     @app.get("/")
     async def index():
-        return FileResponse(STATIC_DIR / "index.html")
+        return HTMLResponse(versioned_index(), headers={"Cache-Control": "no-cache"})
 
     return app

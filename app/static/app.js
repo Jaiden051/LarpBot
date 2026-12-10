@@ -777,7 +777,7 @@ function renderSoundboard() {
   const box = $("#soundboard");
   box.replaceChildren(...soundboard.map(x => h("li", { class: isMuted(x.key) ? "off" : "" },
     rotationSwitch(x.key, x.name),
-    h("span", { class: "txt" }, x.emoji ? emojiNode(x.emoji) : "🔊", " ", x.name,
+    h("span", { class: "txt" }, x.emoji ? emojiNode(x.emoji) : "🔊", " ", x.name, " ",
       h("span", { class: "tag" }, x.kind === "board" ? "server" : "built-in")),
     h("button", { class: "btn small primary", title: "Play it in Discord now", onclick: () => playSound(x.key) }, "play"))));
   if (!soundboard.length && guilds.length) box.append(h("li", { class: "empty" }, "No soundboard sounds here."));
