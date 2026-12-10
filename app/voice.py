@@ -211,7 +211,7 @@ class VoiceAutopilot:
         try:
             if kind == "upload":
                 if shutil.which("ffmpeg") is None:
-                    raise RuntimeError("ffmpeg isn't installed (it is in the Docker image)")
+                    raise RuntimeError("ffmpeg isn't installed. Rebuild the image: docker compose build --no-cache")
                 if vc.is_playing():
                     vc.stop()
                 audio = discord.FFmpegPCMAudio(str(self.store.uploads_dir / obj["value"]))
