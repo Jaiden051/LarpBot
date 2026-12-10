@@ -222,8 +222,11 @@ class VoiceAutopilot:
         pool = await self.sound_pool(guild, s, uploads=s["voice_uploads"],
                                      board=s["voice_soundboard"] and can_board,
                                      defaults=s["voice_default_sounds"] and can_board)
+        muted = set(s["voice_muted_sounds"])
+        pool = [e for e in pool if e[0] not in muted]
         if not pool:
-            self.activity.add("voice", "No sounds to play: upload some, or turn on soundboard sounds",
+            self.activity.add("voice", "No sounds to play: upload some, turn on soundboard sounds, "
+                              "or switch some sounds back on",
                               ok=False, **where(vc.channel), source=source)
             return False
         return await self.play(guild, random.choice(pool), s, source)

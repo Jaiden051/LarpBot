@@ -27,7 +27,11 @@ The screenshots use made-up bots and data.
 
 ![The dashboard with the magenta accent on a pure black background](docs/dashboard-black.png)
 
-**On a phone** (emerald accent, and orange on pure black)
+**Voice sounds**: uploads and soundboard sounds, each with a switch for the random rotation
+
+![The sounds tab with uploaded sounds, the server's soundboard and Discord's built-in sounds](docs/sounds.png)
+
+**On a phone** (emerald accent, and orange on pure black with a server picked)
 
 <p>
   <img src="docs/phone-emerald.png" alt="The dashboard on a phone with the emerald accent" width="300">
@@ -106,7 +110,8 @@ Turn on the **voice** tile (or **Join voice channels when people are in them** i
 
 - If enough people (not bots; **people needed before it joins**, default 1) are in a voice channel it may use, it joins the busiest one. It stays in its channel while it's still busy, moves if that channel empties, and leaves when nobody's left. It never joins the AFK channel. The voice channel allowlist and blocklist work like the text ones.
 - While it's in a channel it plays one random sound every **min to max** seconds (default 60 to 300). The pool can include sounds uploaded in the **sounds** tab (played through FFmpeg at the volume you set), the server's own soundboard (shown in Discord like a normal soundboard click), and Discord's built-in soundboard sounds (off by default). Each source has its own switch.
-- **Sounds tab**: drag in MP3, OGG, OPUS, WAV, M4A, FLAC or WEBM files up to 10 MB. **listen** plays one in your browser; **play** plays it in Discord now. The soundboard row below lists the picked server's soundboard and Discord's built-in sounds; click one to play it. If the bot isn't in voice yet, playing something makes it join the busiest voice channel first.
+- **Sounds tab**: drag in MP3, OGG, OPUS, WAV, M4A, FLAC or WEBM files up to 10 MB. **listen** plays one in your browser; **play** plays it in Discord now. The soundboard section below lists the picked server's soundboard and Discord's built-in sounds, with a **play** button for each. If the bot isn't in voice yet, playing something makes it join the busiest voice channel first.
+- **Choosing which sounds play**: every sound, uploaded or soundboard, has a switch. Switched off, it's left out of the random picks but can still be played with its **play** button. **all on** / **all off** flip the whole soundboard list at once. Like other settings, these choices can be made per server.
 - **join now** puts the bot in a channel you pick, even with voice turned off. It stays until everyone leaves. **leave** makes it leave and not rejoin that server automatically for 10 minutes.
 
 Voice uses discord.py's voice support (PyNaCl, plus `davey` 0.1.x for Discord's end-to-end encrypted voice; 0.2 makes discord.py 2.7.1 silent) and FFmpeg, all included in the Docker image.
@@ -132,7 +137,7 @@ Some sources that offer feeds: YouTube (`https://www.youtube.com/feeds/videos.xm
 - **Text responses**: `{user}` becomes the author's display name and `{channel}` the channel name. Bot messages never ping anyone.
 - **Images & GIFs**: add direct links (Tenor/Giphy page links and direct `.gif` links both embed in Discord), or drag in PNG, JPG, GIF or WEBP files up to 10 MB.
 - **Reactions**: standard emoji like `😂`, or custom emoji as `<:name:id>` (`<a:name:id>` for animated). When the bot is online, “Server emojis” lists your server's custom emoji; click one to add it.
-- **Test now**: pick a channel and force a text, image, both, or a reaction to the latest message, ignoring probabilities and cooldowns.
+- **Test now**: pick a channel from the dropdown (grouped by server, or just the picked server's channels) and force a text, image, both, or a reaction to the latest message, ignoring probabilities and cooldowns.
 - **Activity**: the last 200 things the bot did, including failures such as missing permissions. Entries marked `*` came from the dashboard, `@` answered a ping, `?` answered a question, `=` copied a reaction, and `!` replied to a watched ping. This log is kept in memory and resets on restart.
 
 ## Where tokens are stored

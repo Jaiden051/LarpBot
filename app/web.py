@@ -65,12 +65,23 @@ class SettingsPatch(BaseModel):
     voice_default_sounds: bool | None = None
     voice_allowed_channels: list[str] | None = None
     voice_blocked_channels: list[str] | None = None
+    voice_muted_sounds: list[str] | None = Field(None, max_length=1000)
     rss_enabled: bool | None = None
     rss_interval: int | None = Field(None, ge=5, le=1440)
 
     _ids = field_validator("allowed_channels", "blocked_channels", "voice_allowed_channels",
                            "voice_blocked_channels")(
         lambda v: None if v is None else _clean_ids(v))
+    @field_validator("voice_muted_sounds")
+    @classmethod
+    def _sound_keys(cls, v):
+        if v is None:
+            return v
+        for k in v:
+            if not re.match(r"^(upload|board|default):[\w-]{1,40}$", k):
+                raise ValueError(f"'{k}' is not a sound")
+        return list(dict.fromkeys(v))
+
     _uids = field_validator("mirror_user_ids")(
         lambda v: None if v is None else _clean_ids(v, "user"))
 

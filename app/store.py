@@ -40,6 +40,7 @@ DEFAULTS: dict = {
     "voice_uploads": True,     # play sounds uploaded in the dashboard
     "voice_soundboard": True,  # use the server's own soundboard sounds
     "voice_default_sounds": False,  # use Discord's built-in soundboard sounds
+    "voice_muted_sounds": [],  # sounds left out of the random picks: "upload:<id>", "board:<id>", "default:<id>"
     "voice_allowed_channels": [],   # empty = any voice channel
     "voice_blocked_channels": [],
     # RSS / Atom feeds posted into channels.

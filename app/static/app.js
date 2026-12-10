@@ -456,8 +456,8 @@ async function remove(kind, id) {
 
 // ---------- trigger ----------
 for (const b of $$(".trigger")) b.addEventListener("click", async () => {
-  const channel_id = $("#trigger-channel").value.trim();
-  if (!channel_id) return toast("Enter or pick a channel ID first", true);
+  const channel_id = $("#trigger-channel").value;
+  if (!channel_id) return toast("Pick a channel first", true);
   $$(".trigger").forEach(x => (x.disabled = true));
   try { const r = await api("POST", "/api/trigger", { channel_id, action: b.dataset.action }); toast(`Done: ${r.result}`); pollActivity(); }
   catch (e) { fail(e); }
@@ -537,12 +537,12 @@ async function selectBot(id) {
   lastActivityId = 0; discordLoaded = false; editingQA = null; editingWatch = null; editingFeed = null; liveReady = false;
   scope = localStorage.getItem(scopeKey()) || null;
   guilds = []; channels = []; emojis = []; voiceState = []; feedStatus = {};
-  $("#scope").hidden = true; $("#soundboard").replaceChildren(); renderVoice();
+  $("#scope").hidden = true; soundboard = []; $("#soundboard").replaceChildren(); renderVoice();
   $("#tile-status").classList.remove("show-b");
   $("#activity").replaceChildren();
   $("#channel-picker").replaceChildren(h("option", { value: "" }, "Pick a channel to copy its ID…"));
   $("#channel-list").replaceChildren(); $("#server-emojis").replaceChildren(); $("#server-emojis-box").hidden = true;
-  $("#trigger-channel").value = "";
+  $("#trigger-channel").replaceChildren(h("option", { value: "" }, "Start the bot to pick a channel…"));
   for (const f of ["#qa-form", "#watch-form", "#text-form", "#image-form", "#reaction-form", "#feed-form"]) $(f).reset();
   $("#feed-submit").textContent = "Add feed"; $("#feed-cancel").hidden = true;
   syncUseTexts("qa"); syncUseTexts("watch");
@@ -662,6 +662,16 @@ function renderPickers() {
   const picker = $("#channel-picker"), dl = $("#channel-list"), vj = $("#voice-join-channel");
   picker.replaceChildren(h("option", { value: "" }, "Pick a channel to copy its ID…")); dl.replaceChildren();
   for (const c of [...text, ...voice]) picker.append(h("option", { value: c.id }, chanLabel(c)));
+  // Test-now channel: a dropdown of text channels, grouped by server when showing every server.
+  const tc = $("#trigger-channel"), keep = tc.value;
+  tc.replaceChildren(h("option", { value: "" }, text.length ? "Pick a channel…" : "Start the bot to pick a channel…"));
+  const groups = new Map();
+  for (const c of text) { if (!groups.has(c.guild_id)) groups.set(c.guild_id, []); groups.get(c.guild_id).push(c); }
+  for (const [, list] of groups) {
+    const opts = list.map(c => h("option", { value: c.id }, "#" + c.name));
+    tc.append(h("optgroup", { label: list[0].guild }, opts));
+  }
+  if ([...tc.options].some(o => o.value === keep)) tc.value = keep;
   for (const c of text) dl.append(h("option", { value: c.id }, chanLabel(c)));
   vj.replaceChildren(h("option", { value: "" }, voice.length ? "Pick a voice channel…" : "No voice channels"), ...voice.map(c => h("option", { value: c.id }, chanLabel(c))));
   const em = emojis.filter(e => inScope(e.guild_id));
@@ -708,6 +718,20 @@ async function playSound(sound) {
 }
 $("#play-random").addEventListener("click", () => playSound("random"));
 
+// Which sounds are in the random rotation: settings.voice_muted_sounds lists the ones that aren't.
+const isMuted = key => (settings.voice_muted_sounds || []).includes(key);
+function rotationSwitch(key, label) {
+  const input = h("input", { type: "checkbox", "aria-label": `Play ${label} at random` });
+  input.checked = !isMuted(key);
+  input.addEventListener("change", () => setMuted([key], !input.checked));
+  return h("label", { class: "check rot", title: "In the random rotation" }, input);
+}
+async function setMuted(keys, mute) {
+  const cur = new Set(settings.voice_muted_sounds || []);
+  for (const k of keys) mute ? cur.add(k) : cur.delete(k);
+  await patch({ voice_muted_sounds: [...cur] }, true);
+  renderSounds(); renderSoundboard();
+}
 let previewAudio = null;
 function renderSounds() {
   const ul = $("#sounds"); ul.replaceChildren();
@@ -715,8 +739,9 @@ function renderSounds() {
   if (!settings.sounds.length) ul.append(h("li", { class: "empty" }, "No sounds yet."));
   for (const item of settings.sounds) {
     const src = `/uploads/${botId}/${encodeURIComponent(item.value)}`;
-    ul.append(h("li", {},
-      h("span", { class: "txt" }, "🔊 ", item.name || item.value),
+    ul.append(h("li", { class: isMuted(`upload:${item.id}`) ? "off" : "" },
+      rotationSwitch(`upload:${item.id}`, item.name || item.value),
+      h("span", { class: "txt" }, item.name || item.value),
       h("button", { class: "btn small", title: "Listen here in the browser", onclick: () => {
         if (previewAudio) previewAudio.pause(); previewAudio = new Audio(src); previewAudio.play().catch(fail); } }, "listen"),
       h("button", { class: "btn small primary", title: "Play it in Discord now", onclick: () => playSound(`upload:${item.id}`) }, "play"),
@@ -744,10 +769,21 @@ async function loadSoundboard() {
   try { list = await api("GET", "/api/discord/sounds" + (gid ? `?guild=${gid}` : "")); } catch { return; }
   if (forBot !== botId) return;
   hint.hidden = !!gid;
-  hint.textContent = "Pick a server at the top to see its own soundboard. Press a sound to play it there.";
-  box.replaceChildren(...list.map(x => h("button", { type: "button", class: "chip add sb " + x.kind, title: x.kind === "board" ? "This server's soundboard" : "Discord's built-in sound",
-    onclick: () => playSound(x.key) }, x.emoji ? emojiNode(x.emoji) : "🔊", h("span", {}, x.name))));
+  hint.textContent = "Pick a server at the top to see its own soundboard.";
+  soundboard = list; renderSoundboard();
 }
+let soundboard = [];
+function renderSoundboard() {
+  const box = $("#soundboard");
+  box.replaceChildren(...soundboard.map(x => h("li", { class: isMuted(x.key) ? "off" : "" },
+    rotationSwitch(x.key, x.name),
+    h("span", { class: "txt" }, x.emoji ? emojiNode(x.emoji) : "🔊", " ", x.name,
+      h("span", { class: "tag" }, x.kind === "board" ? "server" : "built-in")),
+    h("button", { class: "btn small primary", title: "Play it in Discord now", onclick: () => playSound(x.key) }, "play"))));
+  if (!soundboard.length && guilds.length) box.append(h("li", { class: "empty" }, "No soundboard sounds here."));
+}
+$("#sb-all-on").addEventListener("click", () => setMuted(soundboard.map(x => x.key), false));
+$("#sb-all-off").addEventListener("click", () => setMuted(soundboard.map(x => x.key), true));
 
 // ---------- rss feeds ----------
 let editingFeed = null;

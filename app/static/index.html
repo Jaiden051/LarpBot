@@ -196,7 +196,7 @@
       <h2>test now</h2>
       <p class="hint">Forces an action immediately, ignoring probabilities and cooldowns.</p>
       <div class="row">
-        <input id="trigger-channel" list="channel-list" class="grow" placeholder="Channel ID" aria-label="Channel ID">
+        <select id="trigger-channel" class="grow" aria-label="Channel to test in"><option value="">Start the bot to pick a channel…</option></select>
         <datalist id="channel-list"></datalist>
       </div>
       <div class="btn-grid">
@@ -286,7 +286,7 @@
     </div>
 
     <div class="pane" id="pane-sounds" hidden>
-      <p class="hint">Sounds the bot plays in voice channels. Press <b>play</b> to hear one in Discord now: if the bot isn't in voice yet, it joins the busiest voice channel first.</p>
+      <p class="hint">Sounds the bot plays in voice channels. The switch on each sound decides whether it's in the random rotation; switched-off sounds can still be played by hand. Press <b>play</b> to hear one in Discord now: if the bot isn't in voice yet, it joins the busiest voice channel first.</p>
       <label id="sound-dropzone" class="dropzone">
         <input type="file" id="sound-file" accept=".mp3,.ogg,.oga,.opus,.wav,.m4a,.flac,.webm,audio/*" multiple hidden>
         Drop sounds here or tap to upload (MP3, OGG, WAV, M4A, FLAC, up to 10 MB)
@@ -294,10 +294,14 @@
       <ul id="sounds" class="list grid-list"></ul>
       <div class="row wrap sb-head">
         <span class="caps">soundboard</span>
-        <button id="play-random" class="btn small">play something random</button>
+        <span class="row">
+          <button id="sb-all-on" class="btn small">all on</button>
+          <button id="sb-all-off" class="btn small">all off</button>
+          <button id="play-random" class="btn small">play something random</button>
+        </span>
       </div>
       <p class="hint" id="soundboard-hint">Start the bot to see its servers' soundboard sounds.</p>
-      <div id="soundboard" class="chips"></div>
+      <ul id="soundboard" class="list grid-list"></ul>
     </div>
 
     <div class="pane" id="pane-feeds" hidden>
