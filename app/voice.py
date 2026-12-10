@@ -229,7 +229,22 @@ class VoiceAutopilot:
                 if vc.is_playing():
                     vc.stop()
                 audio = discord.FFmpegPCMAudio(str(self.store.uploads_dir / obj["value"]))
-                vc.play(discord.PCMVolumeTransformer(audio, volume=max(0, min(200, s["voice_volume"])) / 100))
+                started = time.monotonic()
+
+                def done(err, loc=loc, name=name):
+                    # Runs on discord.py's audio thread when playback ends; report early stops and errors.
+                    secs = time.monotonic() - started
+                    if err is not None:
+                        msg, ok = f"Playback of {name} failed after {secs:.1f}s: {err}", False
+                    elif not vc.is_connected():
+                        msg, ok = f"Playback of {name} stopped after {secs:.1f}s: lost the voice connection", False
+                    else:
+                        return
+                    self.client.loop.call_soon_threadsafe(
+                        lambda: self.activity.add("voice", msg, ok=ok, **loc, source=source))
+
+                vc.play(discord.PCMVolumeTransformer(audio, volume=max(0, min(200, s["voice_volume"])) / 100),
+                        after=done)
                 what = f"Played {name}"
             else:
                 await vc.channel.send_sound(obj)
