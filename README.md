@@ -109,7 +109,7 @@ Turn on the **voice** tile (or **Join voice channels when people are in them** i
 - **Sounds tab**: drag in MP3, OGG, OPUS, WAV, M4A, FLAC or WEBM files up to 10 MB. **listen** plays one in your browser; **play** plays it in Discord now. The soundboard row below lists the picked server's soundboard and Discord's built-in sounds; click one to play it. If the bot isn't in voice yet, playing something makes it join the busiest voice channel first.
 - **join now** puts the bot in a channel you pick, even with voice turned off. It stays until everyone leaves. **leave** makes it leave and not rejoin that server automatically for 10 minutes.
 
-Voice uses discord.py's voice support (PyNaCl, plus `davey` for Discord's end-to-end encrypted voice) and FFmpeg, all included in the Docker image.
+Voice uses discord.py's voice support (PyNaCl, plus `davey` 0.1.x for Discord's end-to-end encrypted voice; 0.2 makes discord.py 2.7.1 silent) and FFmpeg, all included in the Docker image.
 
 ## RSS feeds
 

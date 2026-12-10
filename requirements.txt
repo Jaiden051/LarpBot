@@ -1,4 +1,7 @@
 discord.py[voice]==2.7.1
+# davey 0.2 changed its API and discord.py 2.7.1 can't finish the DAVE handshake with it, so
+# voice would be silent. Keep 0.1.x until discord.py supports 0.2 (Rapptz/discord.py#10548).
+davey==0.1.7
 feedparser==6.0.14
 fastapi==0.165.2
 uvicorn==0.56.0
