@@ -6,8 +6,10 @@ import time
 
 import discord
 
-from .activity import ActivityLog
+from .activity import ActivityLog, where
+from .feeds import FeedRelay
 from .store import Store
+from .voice import VoiceAutopilot
 
 log = logging.getLogger("larpbot.bot")
 
@@ -41,12 +43,6 @@ def pick_answer(item: dict, s: dict) -> str | None:
     return random.choice(pool) if pool else None
 
 
-def where(channel) -> tuple[str, str]:
-    name = getattr(channel, "name", None) or str(getattr(channel, "id", "?"))
-    guild = getattr(getattr(channel, "guild", None), "name", "") or ""
-    return f"#{name}", guild
-
-
 class LarpBot(discord.Client):
     def __init__(self, store: Store, activity: ActivityLog):
         intents = discord.Intents.default()
@@ -56,9 +52,20 @@ class LarpBot(discord.Client):
         self.activity_log = activity
         self.status_text = "starting"
         self.last_error: str | None = None
-        self._last_global = float("-inf")
+        self._last_global: dict[int, float] = {}   # per server
         self._last_channel: dict[int, float] = {}
         self._last_mention: dict[int, float] = {}
+        self.voice = VoiceAutopilot(self)
+        self.feeds = FeedRelay(self)
+
+    async def setup_hook(self) -> None:
+        self.voice.start()
+        self.feeds.start()
+
+    async def close(self) -> None:
+        await self.voice.stop()
+        await self.feeds.stop()
+        await super().close()
 
     # -- lifecycle ---------------------------------------------------------
     async def on_ready(self):
@@ -75,6 +82,11 @@ class LarpBot(discord.Client):
     async def on_resumed(self):
         self.status_text = "online"
 
+    async def on_voice_state_update(self, member, before, after):
+        # React quickly when people join or leave instead of waiting for the next check.
+        if before.channel != after.channel and not member.bot:
+            self.voice.poke()
+
     # -- rules -------------------------------------------------------------
     @staticmethod
     def channel_allowed(settings: dict, channel) -> bool:
@@ -87,15 +99,15 @@ class LarpBot(discord.Client):
         allowed = settings["allowed_channels"]
         return not allowed or bool(ids & set(allowed))
 
-    def cooldown_remaining(self, settings: dict, channel_id: int) -> float:
+    def cooldown_remaining(self, settings: dict, guild_id: int, channel_id: int) -> float:
         now = time.monotonic()
-        g = settings["global_cooldown"] - (now - self._last_global)
+        g = settings["global_cooldown"] - (now - self._last_global.get(guild_id, float("-inf")))
         c = settings["channel_cooldown"] - (now - self._last_channel.get(channel_id, float("-inf")))
         return max(0.0, g, c)
 
-    def mark_cooldown(self, channel_id: int) -> None:
+    def mark_cooldown(self, guild_id: int, channel_id: int) -> None:
         now = time.monotonic()
-        self._last_global = now
+        self._last_global[guild_id] = now
         self._last_channel[channel_id] = now
 
     # -- events ------------------------------------------------------------
@@ -104,7 +116,7 @@ class LarpBot(discord.Client):
             return
         if message.guild is None:  # ignore DMs
             return
-        s = self.store.snapshot()
+        s = self.store.effective(message.guild.id)
         if not s["enabled"]:
             return
         if s["ignore_bots"] and (message.author.bot or message.webhook_id):
@@ -129,7 +141,8 @@ class LarpBot(discord.Client):
                 return
 
         cid = message.channel.id
-        cooldown_ok = self.cooldown_remaining(s, cid) == 0
+        gid = message.guild.id
+        cooldown_ok = self.cooldown_remaining(s, gid, cid) == 0
         acted = False
 
         if s["reactions"] and roll(s["reaction_chance"]) and (cooldown_ok or not s["cooldown_reactions"]):
@@ -144,7 +157,7 @@ class LarpBot(discord.Client):
                 acted = True
 
         if acted:
-            self.mark_cooldown(cid)
+            self.mark_cooldown(gid, cid)
 
     def is_mentioned(self, message: discord.Message) -> bool:
         """True for a direct @mention of the bot or a reply-ping to one of its messages."""
@@ -176,15 +189,15 @@ class LarpBot(discord.Client):
             return
         answer = answer.replace("{user}", message.author.display_name)
         answer = answer.replace("{channel}", getattr(message.channel, "name", ""))
-        chan, guild = where(message.channel)
+        loc = where(message.channel)
         try:
             await message.reply(answer, mention_author=False)
             self._last_mention[uid] = time.monotonic()
             self.activity_log.add("answer", f'Answered "{item["question"][:60]}" with "{answer[:80]}"',
-                                  channel=chan, guild=guild, source="qa")
+                                  **loc, source="qa")
         except discord.HTTPException as exc:
             self.activity_log.add("answer", f"Failed to answer: {exc}", ok=False,
-                                  channel=chan, guild=guild, source="qa")
+                                  **loc, source="qa")
 
     def find_watch(self, s: dict, message: discord.Message):
         """First (watch, pinged user) pair where a watched user is @mentioned. Specific IDs beat '*'.
@@ -215,15 +228,15 @@ class LarpBot(discord.Client):
         answer = (answer.replace("{target}", target.display_name)
                         .replace("{user}", message.author.display_name)
                         .replace("{channel}", getattr(message.channel, "name", "")))
-        chan, guild = where(message.channel)
+        loc = where(message.channel)
         try:
             await message.reply(answer, mention_author=False)
             self._last_mention[uid] = time.monotonic()
             self.activity_log.add("watch", f'{target.display_name} was pinged: "{answer[:80]}"',
-                                  channel=chan, guild=guild, source="watch")
+                                  **loc, source="watch")
         except discord.HTTPException as exc:
             self.activity_log.add("watch", f"Failed to reply to ping of {target.display_name}: {exc}",
-                                  ok=False, channel=chan, guild=guild, source="watch")
+                                  ok=False, **loc, source="watch")
 
     async def handle_mention(self, message: discord.Message, s: dict) -> None:
         """Mentions skip the probability rolls and normal cooldowns, but keep a per-user cooldown."""
@@ -260,7 +273,7 @@ class LarpBot(discord.Client):
         """Copy reactions added (and optionally removed) by the configured users."""
         if payload.guild_id is None or self.user is None or payload.user_id == self.user.id:
             return
-        s = self.store.snapshot()
+        s = self.store.effective(payload.guild_id)
         if not (s["enabled"] and s["mirror_enabled"]) or str(payload.user_id) not in s["mirror_user_ids"]:
             return
         if not add and not s["mirror_removals"]:
@@ -276,8 +289,8 @@ class LarpBot(discord.Client):
         guild = self.get_guild(payload.guild_id)
         member = payload.member or (guild and guild.get_member(payload.user_id))
         who = member.display_name if member else str(payload.user_id)
-        chan, gname = where(channel)
-        gname = gname or (guild.name if guild else "")
+        loc = {**where(channel), "guild_id": str(payload.guild_id)}
+        loc["guild"] = loc["guild"] or (guild.name if guild else "")
         message = channel.get_partial_message(payload.message_id)
         try:
             if add:
@@ -286,23 +299,23 @@ class LarpBot(discord.Client):
                 await message.remove_reaction(payload.emoji, discord.Object(id=self.user.id))
             verb = "Copied" if add else "Removed"
             self.activity_log.add("mirror", f"{verb} {payload.emoji} after {who}",
-                                  channel=chan, guild=gname, source="mirror")
+                                  **loc, source="mirror")
         except discord.HTTPException as exc:
             self.activity_log.add("mirror", f"Couldn't mirror {payload.emoji} from {who}: {exc}", ok=False,
-                                  channel=chan, guild=gname, source="mirror")
+                                  **loc, source="mirror")
 
     # -- actions -----------------------------------------------------------
     async def do_reaction(self, message: discord.Message, s: dict, source: str) -> bool:
         item = random.choice(s["reactions"])
-        chan, guild = where(message.channel)
+        loc = where(message.channel)
         try:
             await message.add_reaction(discord.PartialEmoji.from_str(item["emoji"].strip()))
             self.activity_log.add("reaction", f"Reacted {item['emoji']} to {message.author.display_name}",
-                              channel=chan, guild=guild, source=source)
+                              **loc, source=source)
             return True
         except discord.HTTPException as exc:
             self.activity_log.add("reaction", f"Failed to react {item['emoji']}: {exc}", ok=False,
-                              channel=chan, guild=guild, source=source)
+                              **loc, source=source)
             return False
 
     async def do_send(self, channel, s: dict, *, text: bool, image: bool,
@@ -333,10 +346,10 @@ class LarpBot(discord.Client):
                 else:
                     summary.append(f"missing upload {item['value']}")
 
-        chan, guild = where(channel)
+        loc = where(channel)
         if not parts and file is None:
             self.activity_log.add(kind, "Nothing to send (" + ", ".join(summary or ["empty list"]) + ")",
-                              ok=False, channel=chan, guild=guild, source=source)
+                              ok=False, **loc, source=source)
             return False
         try:
             kwargs = {"content": "\n".join(parts) or None}
@@ -346,10 +359,10 @@ class LarpBot(discord.Client):
                 await trigger.reply(mention_author=False, **kwargs)
             else:
                 await channel.send(**kwargs)
-            self.activity_log.add(kind, "Sent " + " + ".join(summary), channel=chan, guild=guild, source=source)
+            self.activity_log.add(kind, "Sent " + " + ".join(summary), **loc, source=source)
             return True
         except discord.HTTPException as exc:
-            self.activity_log.add(kind, f"Failed to send: {exc}", ok=False, channel=chan, guild=guild, source=source)
+            self.activity_log.add(kind, f"Failed to send: {exc}", ok=False, **loc, source=source)
             return False
 
     # -- dashboard helpers -------------------------------------------------
@@ -361,8 +374,9 @@ class LarpBot(discord.Client):
 
     async def trigger(self, channel_id: int, action: str) -> str:
         """Force an action now, ignoring probabilities and cooldowns."""
-        s = self.store.snapshot()
         channel = await self.resolve_channel(channel_id)
+        guild = getattr(channel, "guild", None)
+        s = self.store.effective(guild.id if guild else None)
         if action in ("text", "image", "both"):
             lst = {"text": ["texts"], "image": ["images"], "both": ["texts", "images"]}[action]
             if not any(s[k] for k in lst):
@@ -382,11 +396,20 @@ class LarpBot(discord.Client):
             return "reacted" if ok else "failed (see activity log)"
         raise ValueError(f"Unknown action {action!r}")
 
+    def list_guilds(self) -> list[dict]:
+        return [{"id": str(g.id), "name": g.name, "icon": str(g.icon.url) if g.icon else None,
+                 "members": g.member_count}
+                for g in sorted(self.guilds, key=lambda g: g.name.lower())]
+
     def list_channels(self) -> list[dict]:
         out = []
         for g in self.guilds:
             for c in g.text_channels:
-                out.append({"id": str(c.id), "name": c.name, "guild": g.name})
+                out.append({"id": str(c.id), "name": c.name, "guild": g.name, "guild_id": str(g.id),
+                            "kind": "text"})
+            for c in g.voice_channels:
+                out.append({"id": str(c.id), "name": c.name, "guild": g.name, "guild_id": str(g.id),
+                            "kind": "voice"})
         return out
 
     def list_emojis(self) -> list[dict]:
@@ -394,5 +417,5 @@ class LarpBot(discord.Client):
         for g in self.guilds:
             for e in g.emojis:
                 out.append({"id": str(e.id), "name": e.name, "animated": e.animated,
-                            "guild": g.name, "value": str(e), "url": str(e.url)})
+                            "guild": g.name, "guild_id": str(g.id), "value": str(e), "url": str(e.url)})
         return out

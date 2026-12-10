@@ -6,6 +6,12 @@ let bots = [];
 let botId = localStorage.getItem("larpbot.bot") || null;
 let lastActivityId = 0;
 let discordLoaded = false;
+// Multi-server: `scope` is the server picked at the top (null = bot-wide settings).
+let scope = null;
+let guilds = [], channels = [], emojis = [], voiceState = [], feedStatus = {};
+const scopeKey = () => `larpbot.scope.${botId}`;
+const scoped = path => scope ? path + (path.includes("?") ? "&" : "?") + "guild=" + scope : path;
+const inScope = gid => !scope || !gid || gid === scope;
 
 // ---------- helpers ----------
 function h(tag, attrs = {}, ...children) {
@@ -156,7 +162,7 @@ document.addEventListener("pointerout", e => { if (pressedEl && e.target === pre
 
 // ---------- settings ----------
 async function patch(changes, quiet = false) {
-  try { settings = await api("PATCH", "/api/settings", changes); renderTiles(); if (!quiet) toast("Saved"); }
+  try { settings = await api("PATCH", scoped("/api/settings"), changes); renderTiles(); renderScope(); if (!quiet) toast("Saved"); }
   catch (e) { fail(e); renderSettings(); }
 }
 
@@ -201,14 +207,39 @@ function renderSettings() {
   $("#allowed_channels").value = settings.allowed_channels.join("\n");
   $("#blocked_channels").value = settings.blocked_channels.join("\n");
   $("#mirror_user_ids").value = settings.mirror_user_ids.join("\n");
-  renderTexts(); renderImages(); renderReactions(); renderQA(); renderWatches();
-  renderTiles();
+  $("#voice_allowed_channels").value = settings.voice_allowed_channels.join("\n");
+  $("#voice_blocked_channels").value = settings.voice_blocked_channels.join("\n");
+  renderTexts(); renderImages(); renderReactions(); renderQA(); renderWatches(); renderSounds(); renderFeeds();
+  renderTiles(); renderScope();
+}
+
+// In a server's scope, mark the settings it overrides and lock the ones that only exist bot-wide.
+function renderCustom() {
+  const custom = new Set(settings.overridden || []);
+  for (const el of $$(".setting")) {
+    const row = el.closest(".slider-row, .field-row, .check, .tile") || el;
+    if (!row.classList.contains("tile")) {
+      row.classList.toggle("custom", custom.has(el.dataset.key));
+      row.title = custom.has(el.dataset.key) ? "Customized for this server" : "";
+    }
+    if (el.classList.contains("bot-wide")) {
+      el.disabled = !!scope; row.title = scope ? "Applies to every server. Pick “all servers” at the top to change it." : "";
+    }
+  }
+  for (const [id, key] of [["#allowed_channels", "allowed_channels"], ["#voice_allowed_channels", "voice_allowed_channels"],
+    ["#mirror_user_ids", "mirror_user_ids"]]) $(id).closest(".panel, .pane, details").classList.toggle("custom-box", custom.has(key));
 }
 
 const debouncers = {};
 for (const el of $$(".setting")) {
   const key = el.dataset.key;
-  if (el.type === "checkbox") { el.addEventListener("change", () => patch({ [key]: el.checked })); continue; }
+  if (el.type === "checkbox") {
+    el.addEventListener("change", () => {
+      $$(`.setting[data-key="${key}"]`).forEach(o => (o.checked = el.checked)); // e.g. the voice tile and the voice panel
+      patch({ [key]: el.checked });
+    });
+    continue;
+  }
   if (el.tagName === "SELECT") { el.addEventListener("change", () => patch({ [key]: el.value })); continue; }
   el.addEventListener("input", () => {
     $$(`.setting[data-key="${key}"]`).forEach(o => { if (o !== el) o.value = el.value; });
@@ -226,6 +257,8 @@ const parseIds = s => s.split(/[\s,]+/).map(x => x.trim()).filter(Boolean);
 $("#save-channels").addEventListener("click", () =>
   patch({ allowed_channels: parseIds($("#allowed_channels").value), blocked_channels: parseIds($("#blocked_channels").value) }));
 $("#save-mirror").addEventListener("click", () => patch({ mirror_user_ids: parseIds($("#mirror_user_ids").value) }));
+$("#save-voice-channels").addEventListener("click", () => patch({
+  voice_allowed_channels: parseIds($("#voice_allowed_channels").value), voice_blocked_channels: parseIds($("#voice_blocked_channels").value) }));
 $("#channel-picker").addEventListener("change", async e => {
   if (!e.target.value) return;
   try { await navigator.clipboard.writeText(e.target.value); toast("Channel ID copied"); }
@@ -415,15 +448,16 @@ async function remove(kind, id) {
   try {
     await api("DELETE", `/api/${kind}/${id}`);
     settings[kind] = settings[kind].filter(i => i.id !== id);
-    ({ texts: renderTexts, images: renderImages, reactions: renderReactions, qa: renderQA, watches: renderWatches })[kind]();
+    ({ texts: renderTexts, images: renderImages, reactions: renderReactions, qa: renderQA, watches: renderWatches,
+       sounds: renderSounds, feeds: renderFeeds })[kind]();
     toast("Deleted");
   } catch (e) { fail(e); }
 }
 
 // ---------- trigger ----------
 for (const b of $$(".trigger")) b.addEventListener("click", async () => {
-  const channel_id = $("#trigger-channel").value.trim();
-  if (!channel_id) return toast("Enter or pick a channel ID first", true);
+  const channel_id = $("#trigger-channel").value;
+  if (!channel_id) return toast("Pick a channel first", true);
   $$(".trigger").forEach(x => (x.disabled = true));
   try { const r = await api("POST", "/api/trigger", { channel_id, action: b.dataset.action }); toast(`Done: ${r.result}`); pollActivity(); }
   catch (e) { fail(e); }
@@ -492,6 +526,7 @@ async function pollBots() {
     bots = await api("GET", "/api/bots");
     if (!current() && bots.length) return selectBot(bots[0].id);
     renderBots();
+    if (current()?.status === "online") pollVoice();
   } catch (e) {
     $("#status-dot").className = "dot bad"; $("#status-text").textContent = "Dashboard unreachable";
   }
@@ -499,21 +534,25 @@ async function pollBots() {
 
 async function selectBot(id) {
   botId = id; localStorage.setItem("larpbot.bot", id);
-  lastActivityId = 0; discordLoaded = false; editingQA = null; editingWatch = null; liveReady = false;
+  lastActivityId = 0; discordLoaded = false; editingQA = null; editingWatch = null; editingFeed = null; liveReady = false;
+  scope = localStorage.getItem(scopeKey()) || null;
+  guilds = []; channels = []; emojis = []; voiceState = []; feedStatus = {};
+  $("#scope").hidden = true; soundboard = []; $("#soundboard").replaceChildren(); renderVoice();
   $("#tile-status").classList.remove("show-b");
   $("#activity").replaceChildren();
   $("#channel-picker").replaceChildren(h("option", { value: "" }, "Pick a channel to copy its ID…"));
   $("#channel-list").replaceChildren(); $("#server-emojis").replaceChildren(); $("#server-emojis-box").hidden = true;
-  $("#trigger-channel").value = "";
-  for (const f of ["#qa-form", "#watch-form", "#text-form", "#image-form", "#reaction-form"]) $(f).reset();
+  $("#trigger-channel").replaceChildren(h("option", { value: "" }, "Start the bot to pick a channel…"));
+  for (const f of ["#qa-form", "#watch-form", "#text-form", "#image-form", "#reaction-form", "#feed-form"]) $(f).reset();
+  $("#feed-submit").textContent = "Add feed"; $("#feed-cancel").hidden = true;
   syncUseTexts("qa"); syncUseTexts("watch");
   $("#qa-submit").textContent = "Add question"; $("#qa-cancel").hidden = true;
   $("#watch-submit").textContent = "Add person"; $("#watch-cancel").hidden = true;
   renderBots();
   try {
-    settings = await api("GET", "/api/settings");
+    settings = await api("GET", scoped("/api/settings"));
     if (id !== botId) return; // another bot was picked while this one loaded
-    renderSettings(); playPageEnter(); liveReady = true; pollActivity();
+    renderSettings(); playPageEnter(); liveReady = true; pollActivity(); loadFeedStatus();
   }
   catch (e) { fail(e); }
 }
@@ -568,50 +607,280 @@ $("#add-form").addEventListener("submit", async e => {
   finally { btn.disabled = false; }
 });
 
-// ---------- channels + server emojis from Discord ----------
+// ---------- servers, channels + emojis from Discord ----------
 async function loadDiscordData() {
   const forBot = botId;
-  let channels = [], emojis = [];
+  let g = [], c = [], e = [];
   try {
-    [channels, emojis] = await Promise.all([api("GET", "/api/discord/channels"), api("GET", "/api/discord/emojis")]);
+    [g, c, e] = await Promise.all([api("GET", "/api/discord/guilds"), api("GET", "/api/discord/channels"), api("GET", "/api/discord/emojis")]);
   } catch { discordLoaded = false; return; }
   if (forBot !== botId) return;
-  const picker = $("#channel-picker"), dl = $("#channel-list");
-  picker.replaceChildren(h("option", { value: "" }, "Pick a channel to copy its ID…")); dl.replaceChildren();
-  for (const c of channels) {
-    picker.append(h("option", { value: c.id }, `${c.guild} › #${c.name}`));
-    dl.append(h("option", { value: c.id }, `${c.guild} › #${c.name}`));
+  guilds = g; channels = c; emojis = e;
+  if (scope && !guilds.some(x => x.id === scope) && guilds.length) return setScope(null);
+  renderScope(); renderPickers(); loadSoundboard(); renderFeeds(); pollVoice();
+}
+
+// The server picker only shows up once a bot is in two or more servers.
+function renderScope() {
+  const box = $("#scope"), nav = $("#guild-tabs");
+  box.hidden = guilds.length < 2 && !scope;
+  if (settings) renderCustom();
+  if (box.hidden || !settings) return;
+  const custom = settings.custom_guilds || {};
+  const tab = (id, label, icon) => h("button", { class: (id || null) === scope ? "active" : "", "aria-pressed": (id || null) === scope,
+      title: custom[id] ? `${custom[id]} customized setting(s)` : "", onclick: () => setScope(id || null) },
+    icon === undefined ? null : icon ? h("img", { src: icon, alt: "", class: "gicon" }) : h("span", { class: "gicon" }, label.charAt(0).toUpperCase()),
+    label, custom[id] ? h("span", { class: "count" }, "●") : null);
+  nav.replaceChildren(tab("", "all servers"), ...guilds.map(x => tab(x.id, x.name, x.icon)));
+  const g = guilds.find(x => x.id === scope);
+  const note = $("#scope-note");
+  if (!scope) note.replaceChildren("Bot-wide settings. Every server uses these unless you pick it above and change something there.");
+  else {
+    const n = (settings.overridden || []).length;
+    note.replaceChildren(`Settings below apply to `, h("b", {}, g ? g.name : "this server"), " only. ",
+      n ? `${n} setting${n === 1 ? " is" : "s are"} customized here (marked with a bar). ` : "Nothing is customized yet: it follows the bot-wide settings. ",
+      ...(n ? [h("button", { class: "btn small", onclick: resetScope }, "use bot-wide settings")] : []));
   }
-  $("#server-emojis-box").hidden = !emojis.length;
-  $("#server-emojis").replaceChildren(...emojis.map(e =>
+  $("#lists-shared").hidden = !scope;
+}
+async function setScope(id) {
+  scope = id; if (id) localStorage.setItem(scopeKey(), id); else localStorage.removeItem(scopeKey());
+  try { settings = await api("GET", scoped("/api/settings")); } catch (e) { return fail(e); }
+  renderSettings(); renderPickers(); loadSoundboard(); renderVoice();
+  lastActivityId = 0; pollActivity();
+  if (liveReady) for (const el of [...$$(".hub > .panel"), $(".lists")]) playEnter(el, 600);
+}
+async function resetScope() {
+  if (!scope || !confirm("Forget this server's custom settings and use the bot-wide ones?")) return;
+  try { settings = await api("DELETE", `/api/settings/guilds/${scope}`); renderSettings(); toast("This server now uses the bot-wide settings"); }
+  catch (e) { fail(e); }
+}
+const chanLabel = c => (scope ? "" : `${c.guild} › `) + (c.kind === "voice" ? "🔊" : "#") + c.name;
+function renderPickers() {
+  const text = channels.filter(c => c.kind !== "voice" && inScope(c.guild_id));
+  const voice = channels.filter(c => c.kind === "voice" && inScope(c.guild_id));
+  const picker = $("#channel-picker"), dl = $("#channel-list"), vj = $("#voice-join-channel");
+  picker.replaceChildren(h("option", { value: "" }, "Pick a channel to copy its ID…")); dl.replaceChildren();
+  for (const c of [...text, ...voice]) picker.append(h("option", { value: c.id }, chanLabel(c)));
+  // Test-now channel: a dropdown of text channels, grouped by server when showing every server.
+  const tc = $("#trigger-channel"), keep = tc.value;
+  tc.replaceChildren(h("option", { value: "" }, text.length ? "Pick a channel…" : "Start the bot to pick a channel…"));
+  const groups = new Map();
+  for (const c of text) { if (!groups.has(c.guild_id)) groups.set(c.guild_id, []); groups.get(c.guild_id).push(c); }
+  for (const [, list] of groups) {
+    const opts = list.map(c => h("option", { value: c.id }, "#" + c.name));
+    tc.append(h("optgroup", { label: list[0].guild }, opts));
+  }
+  if ([...tc.options].some(o => o.value === keep)) tc.value = keep;
+  for (const c of text) dl.append(h("option", { value: c.id }, chanLabel(c)));
+  vj.replaceChildren(h("option", { value: "" }, voice.length ? "Pick a voice channel…" : "No voice channels"), ...voice.map(c => h("option", { value: c.id }, chanLabel(c))));
+  const em = emojis.filter(e => inScope(e.guild_id));
+  $("#server-emojis-box").hidden = !em.length;
+  $("#server-emojis").replaceChildren(...em.map(e =>
     h("button", { type: "button", class: "chip add", title: `:${e.name}: (${e.guild})`, "aria-label": `Add :${e.name}:`, onclick: () => addReaction(e.value) },
       h("img", { src: e.url, alt: "" }))));
 }
+
+// ---------- voice ----------
+// Sounds play in one server at a time: the picked one, else the only one, else wherever the bot already is.
+const playGuild = () => scope || (guilds.length === 1 ? guilds[0].id : voiceState[0]?.guild_id) || null;
+async function pollVoice() {
+  try { const v = await api("GET", "/api/voice"); if (JSON.stringify(v) !== JSON.stringify(voiceState)) { voiceState = v; renderVoice(); } }
+  catch { /* status poll reports connectivity */ }
+}
+function renderVoice() {
+  const here = voiceState.filter(v => inScope(v.guild_id));
+  const ul = $("#voice-now");
+  ul.replaceChildren(...here.map(v => h("li", {},
+    h("span", {}, "in ", h("b", {}, "🔊" + v.channel), scope ? "" : ` (${v.guild})`, ` · ${v.people} ${v.people === 1 ? "person" : "people"}`, v.playing ? " · playing" : ""),
+    h("button", { class: "btn small", onclick: () => voiceLeave(v.guild_id) }, "leave"))));
+  if (!here.length) ul.append(h("li", { class: "empty" }, "Not in a voice channel right now."));
+  const lbl = $("#voice-tile-label");
+  lbl.textContent = here.length === 1 ? `voice · 🔊${here[0].channel}` : here.length ? `voice · ${here.length} servers` : "voice";
+}
+async function voiceLeave(gid) {
+  try { voiceState = await api("POST", "/api/voice/leave", { guild_id: gid }); renderVoice(); toast("Left. It won't rejoin that server for 10 minutes."); }
+  catch (e) { fail(e); }
+}
+$("#voice-join").addEventListener("click", async () => {
+  const channel_id = $("#voice-join-channel").value;
+  if (!channel_id) return toast("Pick a voice channel first", true);
+  const btn = $("#voice-join"); btn.disabled = true;
+  try { voiceState = await api("POST", "/api/voice/join", { channel_id }); renderVoice(); toast("Joined. It stays until everyone leaves."); }
+  catch (e) { fail(e); }
+  finally { btn.disabled = false; }
+});
+async function playSound(sound) {
+  const guild_id = playGuild();
+  if (!guild_id) return toast("Pick a server at the top first", true);
+  try { const r = await api("POST", "/api/voice/play", { guild_id, sound }); toast(`Done: ${r.result}`); pollVoice(); pollActivity(); }
+  catch (e) { fail(e); }
+}
+$("#play-random").addEventListener("click", () => playSound("random"));
+
+// Which sounds are in the random rotation: settings.voice_muted_sounds lists the ones that aren't.
+const isMuted = key => (settings.voice_muted_sounds || []).includes(key);
+function rotationSwitch(key, label) {
+  const input = h("input", { type: "checkbox", "aria-label": `Play ${label} at random` });
+  input.checked = !isMuted(key);
+  input.addEventListener("change", () => setMuted([key], !input.checked));
+  return h("label", { class: "check rot", title: "In the random rotation" }, input);
+}
+async function setMuted(keys, mute) {
+  const cur = new Set(settings.voice_muted_sounds || []);
+  for (const k of keys) mute ? cur.add(k) : cur.delete(k);
+  await patch({ voice_muted_sounds: [...cur] }, true);
+  renderSounds(); renderSoundboard();
+}
+let previewAudio = null;
+function renderSounds() {
+  const ul = $("#sounds"); ul.replaceChildren();
+  $("#sounds-count").textContent = settings.sounds.length; renderTiles();
+  if (!settings.sounds.length) ul.append(h("li", { class: "empty" }, "No sounds yet."));
+  for (const item of settings.sounds) {
+    const src = `/uploads/${botId}/${encodeURIComponent(item.value)}`;
+    ul.append(h("li", { class: isMuted(`upload:${item.id}`) ? "off" : "" },
+      rotationSwitch(`upload:${item.id}`, item.name || item.value),
+      h("span", { class: "txt" }, item.name || item.value),
+      h("button", { class: "btn small", title: "Listen here in the browser", onclick: () => {
+        if (previewAudio) previewAudio.pause(); previewAudio = new Audio(src); previewAudio.play().catch(fail); } }, "listen"),
+      h("button", { class: "btn small primary", title: "Play it in Discord now", onclick: () => playSound(`upload:${item.id}`) }, "play"),
+      h("button", { class: "btn small danger", onclick: () => remove("sounds", item.id) }, "Delete")));
+  }
+}
+async function uploadSounds(files) {
+  for (const f of files) {
+    const fd = new FormData(); fd.append("file", f);
+    try { settings.sounds.push(await api("POST", "/api/sounds/upload", fd)); toast(`Uploaded ${f.name}`); }
+    catch (err) { fail(new Error(`${f.name}: ${err.message}`)); }
+  }
+  renderSounds();
+}
+$("#sound-file").addEventListener("change", e => { uploadSounds(e.target.files); e.target.value = ""; });
+const sdz = $("#sound-dropzone");
+sdz.addEventListener("dragover", e => { e.preventDefault(); sdz.classList.add("over"); });
+sdz.addEventListener("dragleave", () => sdz.classList.remove("over"));
+sdz.addEventListener("drop", e => { e.preventDefault(); sdz.classList.remove("over"); uploadSounds(e.dataTransfer.files); });
+
+async function loadSoundboard() {
+  const forBot = botId, gid = playGuild(), box = $("#soundboard"), hint = $("#soundboard-hint");
+  if (!guilds.length) { box.replaceChildren(); hint.hidden = false; return; }
+  let list = [];
+  try { list = await api("GET", "/api/discord/sounds" + (gid ? `?guild=${gid}` : "")); } catch { return; }
+  if (forBot !== botId) return;
+  hint.hidden = !!gid;
+  hint.textContent = "Pick a server at the top to see its own soundboard.";
+  soundboard = list; renderSoundboard();
+}
+let soundboard = [];
+function renderSoundboard() {
+  const box = $("#soundboard");
+  box.replaceChildren(...soundboard.map(x => h("li", { class: isMuted(x.key) ? "off" : "" },
+    rotationSwitch(x.key, x.name),
+    h("span", { class: "txt" }, x.emoji ? emojiNode(x.emoji) : "🔊", " ", x.name, " ",
+      h("span", { class: "tag" }, x.kind === "board" ? "server" : "built-in")),
+    h("button", { class: "btn small primary", title: "Play it in Discord now", onclick: () => playSound(x.key) }, "play"))));
+  if (!soundboard.length && guilds.length) box.append(h("li", { class: "empty" }, "No soundboard sounds here."));
+}
+$("#sb-all-on").addEventListener("click", () => setMuted(soundboard.map(x => x.key), false));
+$("#sb-all-off").addEventListener("click", () => setMuted(soundboard.map(x => x.key), true));
+
+// ---------- rss feeds ----------
+let editingFeed = null;
+const chanName = id => { const c = channels.find(x => x.id === id); return c ? chanLabel(c) : `#${id}`; };
+const ago = ts => { if (!ts) return "not checked yet"; const m = Math.round((Date.now() / 1000 - ts) / 60); return m < 1 ? "checked just now" : `checked ${m} min ago`; };
+async function loadFeedStatus() {
+  try { const st = await api("GET", "/api/feeds/status"); if (JSON.stringify(st) !== JSON.stringify(feedStatus)) { feedStatus = st; renderFeeds(); } }
+  catch { /* ignore */ }
+}
+function renderFeeds() {
+  if (!settings) return;
+  const ul = $("#feeds"); ul.replaceChildren();
+  $("#feeds-count").textContent = settings.feeds.length; renderTiles();
+  const shown = settings.feeds.filter(f => inScope(f.guild_id));
+  if (!shown.length) ul.append(h("li", { class: "empty" }, scope && settings.feeds.length ? "No feeds post in this server." : "No feeds yet."));
+  for (const item of shown) {
+    const st = feedStatus[item.id] || {};
+    ul.append(h("li", { class: (item.id === editingFeed ? "editing" : "") + (item.enabled ? "" : " off") },
+      h("div", { class: "qa-item" },
+        h("div", { class: "q" }, st.title || item.url, h("span", { class: "tag" }, chanName(item.channel_id)), item.enabled ? null : h("span", { class: "tag" }, "paused")),
+        h("div", { class: "feed-meta" + (st.error ? " bad" : "") }, st.error ? `Error: ${st.error}` : ago(st.checked), " · ", h("a", { href: item.url, target: "_blank", rel: "noopener noreferrer" }, "feed"))),
+      h("button", { class: "btn small", onclick: () => checkFeed(item) }, "check now"),
+      h("button", { class: "btn small", onclick: () => saveFeed(item.id, { ...item, enabled: !item.enabled }) }, item.enabled ? "pause" : "resume"),
+      h("button", { class: "btn small", onclick: () => editFeed(item) }, "Edit"),
+      h("button", { class: "btn small danger", onclick: () => { if (editingFeed === item.id) resetFeedForm(); remove("feeds", item.id); } }, "Delete")));
+  }
+}
+async function saveFeed(id, item) {
+  const body = { url: item.url, channel_id: item.channel_id, template: item.template || "", enabled: item.enabled };
+  const saved = await api("PUT", `/api/feeds/${id}`, body).catch(fail);
+  if (saved) { settings.feeds = settings.feeds.map(f => (f.id === id ? saved : f)); renderFeeds(); }
+  return saved;
+}
+async function checkFeed(item) {
+  try {
+    const r = await api("POST", `/api/feeds/${item.id}/check`);
+    toast(r.error ? `Error: ${r.error}` : r.first ? "Feed works. New entries will be posted from now on." : `${r.new} new entr${r.new === 1 ? "y" : "ies"} posted`, !!r.error);
+  } catch (e) { fail(e); }
+  loadFeedStatus(); pollActivity();
+}
+function editFeed(item) {
+  editingFeed = item.id;
+  $("#feed-url").value = item.url; $("#feed-channel").value = item.channel_id; $("#feed-template").value = item.template || "";
+  $("#feed-submit").textContent = "Save changes"; $("#feed-cancel").hidden = false;
+  renderFeeds(); $("#feed-url").focus();
+}
+function resetFeedForm() {
+  editingFeed = null; $("#feed-form").reset();
+  $("#feed-submit").textContent = "Add feed"; $("#feed-cancel").hidden = true;
+  renderFeeds();
+}
+$("#feed-cancel").addEventListener("click", resetFeedForm);
+$("#feed-form").addEventListener("submit", async e => {
+  e.preventDefault();
+  const body = { url: $("#feed-url").value.trim(), channel_id: $("#feed-channel").value.trim(), template: $("#feed-template").value };
+  const btn = $("#feed-submit"); btn.disabled = true;
+  try {
+    if (editingFeed) {
+      const cur = settings.feeds.find(f => f.id === editingFeed);
+      if (await saveFeed(editingFeed, { ...body, enabled: cur ? cur.enabled : true })) { toast("Saved"); resetFeedForm(); }
+    } else {
+      const added = await api("POST", "/api/feeds", body);
+      const check = added.check; delete added.check;
+      settings.feeds.push(added);
+      if (check?.error) toast(`Added, but the feed didn't load: ${check.error}`, true);
+      else toast(check ? `Added “${check.title}”. New entries will be posted from now on.` : "Added. It's checked once the bot is online.");
+      resetFeedForm(); loadFeedStatus();
+    }
+  } catch (err) { fail(err); }
+  finally { btn.disabled = false; }
+});
 
 // ---------- activity ----------
 function setLatest(a, flip = false) {
   const show = () => {
     if (!a) { $("#latest").textContent = "Nothing yet"; $("#latest-when").textContent = ""; return; }
     $("#latest").textContent = a.detail;
-    $("#latest-when").textContent = [fmtTime(a.ts), a.channel ? `#${a.channel}` : "", a.ok ? "" : "failed"].filter(Boolean).join(" · ");
+    $("#latest-when").textContent = [fmtTime(a.ts), a.channel ? "#" + a.channel.replace(/^#/, "") : "", a.ok ? "" : "failed"].filter(Boolean).join(" · ");
   };
   if (flip) flipTile($("#latest").closest(".tile"), show); else show();
 }
 const fmtTime = ts => new Date(ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 async function pollActivity() {
   try {
-    const items = await api("GET", `/api/activity?after=${lastActivityId}`);
+    const all = await api("GET", `/api/activity?after=${lastActivityId}`);
     const ul = $("#activity");
     const fresh = lastActivityId === 0;
+    for (const a of all) lastActivityId = Math.max(lastActivityId, a.id);
+    const items = all.filter(a => inScope(a.guild_id));
     if (fresh) { ul.replaceChildren(); setLatest(null); }
     // Flip the "latest activity" tile once when something new arrives, but not when a bot's log first loads.
     if (items.length) setLatest(items[items.length - 1], !fresh && liveReady);
     for (const a of items) {
-      lastActivityId = Math.max(lastActivityId, a.id);
       const where = [a.guild, a.channel].filter(Boolean).join(" › ");
       ul.prepend(h("li", { class: a.ok ? "" : "fail" },
         h("span", { class: "time" }, fmtTime(a.ts)),
-        h("span", { class: "kind" }, a.kind + ({ manual: "*", mention: "@", qa: "?", mirror: "=", watch: "!" }[a.source] || "")),
+        h("span", { class: "kind" }, a.kind + ({ manual: "*", mention: "@", qa: "?", mirror: "=", watch: "!", voice: "", rss: "" }[a.source] || "")),
         h("span", {}, h("span", { class: "what" }, a.detail), where ? h("div", { class: "where" }, where) : null)));
     }
     while (ul.children.length > 200) ul.lastChild.remove();
@@ -631,6 +900,7 @@ $("#clear-activity").addEventListener("click", async () => {
   if (botId && current() && !settings) await selectBot(botId); // pollBots may already have picked one
   setInterval(pollBots, 5000);
   setInterval(() => { if (current()) pollActivity(); }, 3000);
+  setInterval(() => { if (current() && settings?.feeds.length) loadFeedStatus(); }, 30000);
   // The status tile is a live tile: while the bot is online it flips between the bot and its server count.
   setInterval(() => {
     const st = $("#tile-status"), b = current();

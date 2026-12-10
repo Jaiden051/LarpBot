@@ -7,17 +7,18 @@ from typing import Literal
 
 import discord
 from fastapi import APIRouter, Depends, FastAPI, File, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from . import config
+from .feeds import STATE_FILE, FeedState
 from .manager import BotManager, BotRuntime
-from .store import new_id
+from .store import GUILD_KEYS, new_id
 
 STATIC_DIR = Path(__file__).parent / "static"
 SNOWFLAKE = re.compile(r"^\d{15,22}$")
-LIST_KINDS = {"texts": "texts", "images": "images", "reactions": "reactions", "qa": "qa", "watches": "watches"}
+LIST_KINDS = {"texts", "images", "reactions", "qa", "watches", "sounds", "feeds"}
 
 
 def _clean_ids(values: list[str], what: str = "channel") -> list[str]:
@@ -54,9 +55,33 @@ class SettingsPatch(BaseModel):
     mirror_enabled: bool | None = None
     mirror_user_ids: list[str] | None = None
     mirror_removals: bool | None = None
+    voice_enabled: bool | None = None
+    voice_min_members: int | None = Field(None, ge=1, le=99)
+    voice_interval_min: int | None = Field(None, ge=5, le=86400)
+    voice_interval_max: int | None = Field(None, ge=5, le=86400)
+    voice_volume: int | None = Field(None, ge=0, le=200)
+    voice_uploads: bool | None = None
+    voice_soundboard: bool | None = None
+    voice_default_sounds: bool | None = None
+    voice_allowed_channels: list[str] | None = None
+    voice_blocked_channels: list[str] | None = None
+    voice_muted_sounds: list[str] | None = Field(None, max_length=1000)
+    rss_enabled: bool | None = None
+    rss_interval: int | None = Field(None, ge=5, le=1440)
 
-    _ids = field_validator("allowed_channels", "blocked_channels")(
+    _ids = field_validator("allowed_channels", "blocked_channels", "voice_allowed_channels",
+                           "voice_blocked_channels")(
         lambda v: None if v is None else _clean_ids(v))
+    @field_validator("voice_muted_sounds")
+    @classmethod
+    def _sound_keys(cls, v):
+        if v is None:
+            return v
+        for k in v:
+            if not re.match(r"^(upload|board|default):[\w-]{1,40}$", k):
+                raise ValueError(f"'{k}' is not a sound")
+        return list(dict.fromkeys(v))
+
     _uids = field_validator("mirror_user_ids")(
         lambda v: None if v is None else _clean_ids(v, "user"))
 
@@ -141,9 +166,47 @@ class WatchItem(BaseModel):
         return self
 
 
+class FeedItem(BaseModel):
+    url: str = Field(min_length=8, max_length=2000)
+    channel_id: str
+    template: str = Field("", max_length=1000)
+    enabled: bool = True
+
+    @field_validator("url")
+    @classmethod
+    def _url(cls, v: str) -> str:
+        v = v.strip()
+        if not re.match(r"^https?://\S+$", v):
+            raise ValueError("Feed URL must start with http:// or https://")
+        return v
+
+    @field_validator("channel_id")
+    @classmethod
+    def _cid(cls, v: str) -> str:
+        v = v.strip()
+        if not SNOWFLAKE.match(v):
+            raise ValueError("Pick the channel to post in")
+        return v
+
+
+class VoiceJoin(BaseModel):
+    channel_id: str
+
+
+class VoicePlay(BaseModel):
+    guild_id: str
+    sound: str = Field("random", max_length=60)   # random | upload:<id> | board:<id> | default:<id>
+
+
 class TriggerRequest(BaseModel):
     channel_id: str
     action: Literal["text", "image", "both", "reaction"]
+
+
+def _sniff_sound(head: bytes) -> bool:
+    return (head.startswith(b"ID3") or head[:2] in (b"\xff\xfb", b"\xff\xf3", b"\xff\xf2", b"\xff\xf1", b"\xff\xf9")
+            or head.startswith(b"OggS") or head.startswith(b"fLaC") or head[4:8] == b"ftyp"
+            or (head[:4] == b"RIFF" and head[8:12] == b"WAVE") or head.startswith(b"\x1a\x45\xdf\xa3"))
 
 
 def _sniff_image(head: bytes) -> bool:
@@ -258,17 +321,48 @@ def create_app(manager: BotManager) -> FastAPI:
             raise HTTPException(503, "This bot is still connecting.")
         return rt.client
 
+    def scope_id(guild: str | None) -> str | None:
+        if guild in (None, "", "all"):
+            return None
+        if not SNOWFLAKE.match(guild):
+            raise HTTPException(400, "Not a server ID.")
+        return guild
+
+    def settings_view(rt: BotRuntime, guild: str | None) -> dict:
+        """Settings as the chosen server sees them, plus which ones it overrides."""
+        data = rt.store.effective(guild)
+        overrides = data.pop("guilds")
+        data["scope"] = guild
+        data["overridden"] = sorted(overrides.get(guild, {})) if guild else []
+        data["custom_guilds"] = {g: len(o) for g, o in overrides.items() if o}
+        data["guild_keys"] = list(GUILD_KEYS)
+        return data
+
     @r.get("/settings")
-    async def get_settings(rt: BotRuntime = Depends(runtime)):
-        return rt.store.snapshot()
+    async def get_settings(guild: str | None = None, rt: BotRuntime = Depends(runtime)):
+        return settings_view(rt, scope_id(guild))
 
     @r.patch("/settings")
-    async def patch_settings(body: SettingsPatch, rt: BotRuntime = Depends(runtime)):
+    async def patch_settings(body: SettingsPatch, guild: str | None = None, rt: BotRuntime = Depends(runtime)):
+        gid = scope_id(guild)
         changes = body.model_dump(exclude_none=True)
+        if gid and set(changes) - set(GUILD_KEYS):
+            raise HTTPException(400, "That setting applies to the whole bot. Switch to “all servers” to change it.")
         if "enabled" in changes:
-            rt.activity.add("system", "Random behavior " + ("enabled" if changes["enabled"] else "disabled"),
-                            source="system")
-        return rt.store.patch(changes)
+            rt.activity.add("system", "Random behavior " + ("enabled" if changes["enabled"] else "disabled")
+                            + (" for one server" if gid else ""), guild_id=gid or "", source="system")
+        rt.store.patch(changes, gid)
+        if rt.client is not None and any(k.startswith("voice_") or k == "enabled" for k in changes):
+            rt.client.voice.poke()
+        return settings_view(rt, gid)
+
+    @r.delete("/settings/guilds/{guild_id}")
+    async def reset_guild(guild_id: str, key: str | None = None, rt: BotRuntime = Depends(runtime)):
+        gid = scope_id(guild_id)
+        rt.store.reset_guild(gid, key)
+        if rt.client is not None:
+            rt.client.voice.poke()
+        return settings_view(rt, gid)
 
     def _edit(rt: BotRuntime, kind: str, item_id: str, changes: dict):
         item = rt.store.update_item(kind, item_id, changes)
@@ -312,6 +406,102 @@ def create_app(manager: BotManager) -> FastAPI:
         (rt.store.uploads_dir / stored).write_bytes(data)
         return rt.store.add_item("images", {"kind": "upload", "value": stored, "name": original})
 
+    @r.post("/sounds/upload")
+    async def upload_sound(file: UploadFile = File(...), rt: BotRuntime = Depends(runtime)):
+        original = Path(file.filename or "sound").name
+        ext = Path(original).suffix.lower()
+        if ext not in config.ALLOWED_SOUND_EXTS:
+            raise HTTPException(400, f"Unsupported file type '{ext}'. Use MP3, OGG, OPUS, WAV, M4A, FLAC or WEBM.")
+        data = await file.read(config.MAX_UPLOAD_BYTES + 1)
+        if len(data) > config.MAX_UPLOAD_BYTES:
+            raise HTTPException(413, f"File is larger than {config.MAX_UPLOAD_BYTES // (1024 * 1024)} MB.")
+        if not _sniff_sound(data[:16]):
+            raise HTTPException(400, "That file doesn't look like an audio file.")
+        stored = f"{new_id('snd')}{ext}"
+        (rt.store.uploads_dir / stored).write_bytes(data)
+        return rt.store.add_item("sounds", {"value": stored, "name": Path(original).stem[:80]})
+
+    def feed_guild(rt: BotRuntime, channel_id: str) -> str:
+        """The server a channel belongs to, so feeds can follow that server's settings."""
+        c = rt.client
+        ch = c.get_channel(int(channel_id)) if c and rt.running and c.is_ready() else None
+        guild = getattr(ch, "guild", None)
+        return str(guild.id) if guild else ""
+
+    async def first_check(rt: BotRuntime, item: dict) -> dict:
+        c = rt.client
+        if c and rt.running and c.is_ready():
+            item = {**item, "check": await c.feeds.check(item)}
+        return item
+
+    @r.post("/feeds")
+    async def add_feed(body: FeedItem, rt: BotRuntime = Depends(runtime)):
+        item = rt.store.add_item("feeds", {**body.model_dump(), "guild_id": feed_guild(rt, body.channel_id)})
+        return await first_check(rt, item)
+
+    @r.put("/feeds/{item_id}")
+    async def edit_feed(item_id: str, body: FeedItem, rt: BotRuntime = Depends(runtime)):
+        return _edit(rt, "feeds", item_id, {**body.model_dump(), "guild_id": feed_guild(rt, body.channel_id)})
+
+    @r.post("/feeds/{item_id}/check")
+    async def check_feed(item_id: str, rt: BotRuntime = Depends(runtime)):
+        client = ready_client(rt)
+        item = next((f for f in rt.store.snapshot()["feeds"] if f["id"] == item_id), None)
+        if item is None:
+            raise HTTPException(404, "Not found")
+        return await client.feeds.check(item)
+
+    @r.get("/feeds/status")
+    async def feed_status(rt: BotRuntime = Depends(runtime)):
+        c = rt.client
+        state = c.feeds.state if c is not None and rt.running else FeedState(rt.store.data_dir / STATE_FILE)
+        return state.status()
+
+    @r.get("/voice")
+    async def voice_state(rt: BotRuntime = Depends(runtime)):
+        c = rt.client
+        return c.voice.state() if c and rt.running and c.is_ready() else []
+
+    def guild_of(client, guild_id: str):
+        guild = client.get_guild(int(guild_id)) if SNOWFLAKE.match(guild_id or "") else None
+        if guild is None:
+            raise HTTPException(404, "The bot isn't in that server.")
+        return guild
+
+    @r.post("/voice/join")
+    async def voice_join(body: VoiceJoin, rt: BotRuntime = Depends(runtime)):
+        client = ready_client(rt)
+        if not SNOWFLAKE.match(body.channel_id.strip()):
+            raise HTTPException(400, "Pick a voice channel.")
+        channel = client.get_channel(int(body.channel_id))
+        if channel is None:
+            raise HTTPException(404, "Channel not found, or the bot can't see it.")
+        await client.voice.join_channel(channel)
+        return client.voice.state()
+
+    @r.post("/voice/leave")
+    async def voice_leave(body: VoicePlay, rt: BotRuntime = Depends(runtime)):
+        client = ready_client(rt)
+        await client.voice.leave_guild(guild_of(client, body.guild_id))
+        return client.voice.state()
+
+    @r.post("/voice/play")
+    async def voice_play(body: VoicePlay, rt: BotRuntime = Depends(runtime)):
+        client = ready_client(rt)
+        return {"result": await client.voice.play_now(guild_of(client, body.guild_id), body.sound)}
+
+    @r.get("/discord/sounds")
+    async def soundboard(guild: str | None = None, rt: BotRuntime = Depends(runtime)):
+        c = rt.client
+        if not (c and rt.running and c.is_ready()):
+            return []
+        return await c.voice.list_sounds(guild_of(c, guild) if guild else None)
+
+    @r.get("/discord/guilds")
+    async def guilds(rt: BotRuntime = Depends(runtime)):
+        c = rt.client
+        return c.list_guilds() if c and rt.running and c.is_ready() else []
+
     @r.post("/reactions")
     async def add_reaction(body: ReactionItem, rt: BotRuntime = Depends(runtime)):
         return rt.store.add_item("reactions", {"emoji": body.emoji})
@@ -343,10 +533,13 @@ def create_app(manager: BotManager) -> FastAPI:
         removed = rt.store.delete_item(kind, item_id)
         if removed is None:
             raise HTTPException(404, "Not found")
-        if kind == "images" and removed.get("kind") == "upload":
+        if (kind == "images" and removed.get("kind") == "upload") or kind == "sounds":
             path = (rt.store.uploads_dir / removed["value"]).resolve()
             if path.parent == rt.store.uploads_dir.resolve() and path.is_file():
                 path.unlink()
+        if kind == "feeds":
+            c = rt.client
+            (c.feeds.state if c is not None and rt.running else FeedState(rt.store.data_dir / STATE_FILE)).drop(item_id)
         return {"deleted": item_id}
 
     @r.get("/activity")
@@ -398,8 +591,17 @@ def create_app(manager: BotManager) -> FastAPI:
 
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
+    # Stamp the CSS/JS links with their file times, so browsers fetch the new files after an update
+    # instead of mixing a cached old stylesheet with new HTML.
+    def versioned_index() -> str:
+        html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+        for name in ("style.css", "app.js"):
+            v = int((STATIC_DIR / name).stat().st_mtime)
+            html = html.replace(f'/static/{name}"', f'/static/{name}?v={v}"')
+        return html
+
     @app.get("/")
     async def index():
-        return FileResponse(STATIC_DIR / "index.html")
+        return HTMLResponse(versioned_index(), headers={"Cache-Control": "no-cache"})
 
     return app

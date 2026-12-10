@@ -1,6 +1,6 @@
 # LarpBot
 
-A self-hosted Discord bot manager. Run any number of bots from one Docker container and control them all from a local web dashboard. Each bot can randomly chime in with text, images, GIFs and reactions, answer when it's pinged, reply to set questions, react when certain people are pinged, and copy a chosen user's reactions. Every setting changes live, with no restarts.
+A self-hosted Discord bot manager. Run any number of bots from one Docker container and control them all from a local web dashboard. Each bot can randomly chime in with text, images, GIFs and reactions, answer when it's pinged, reply to set questions, react when certain people are pinged, copy a chosen user's reactions, hang out in voice channels playing sounds, and post new entries from RSS feeds. Every setting changes live, with no restarts.
 
 ## Features
 
@@ -10,11 +10,14 @@ A self-hosted Discord bot manager. Run any number of bots from one Docker contai
 - **Questions & answers.** Set trigger phrases with one or more canned answers.
 - **Watched pings.** Reply when specific people are @mentioned, but not when they're just replied to.
 - **Reaction mirroring.** Copy the reactions of chosen users.
+- **Voice channels.** Joins a voice channel when people are in it, plays a random sound every so often (sounds you upload, the server's soundboard, or Discord's built-in sounds), and leaves when they go.
+- **RSS relay.** Posts new entries from RSS or Atom feeds (blogs, news, YouTube channels, subreddits) into a channel.
+- **Multi-server.** When a bot is in several servers, pick one at the top of the dashboard to give it its own settings; everything else follows the bot-wide defaults.
 - **Safeguards.** A master on/off switch per bot, a channel allowlist and blocklist, an option to ignore other bots, and bot messages never ping anyone.
 - **Dashboard.** A Metro-style tile dashboard that works on desktops, tablets and phones, with built-in test buttons, a live activity log, drag-and-drop image uploads, a server emoji picker and a one-click invite link. Tiles and pages animate in the Windows 8 / Windows Phone style; a **Reduce motion** switch at the bottom of the page turns that off (it defaults to your device's setting). Pick one of six accent colors (cobalt, magenta, emerald, orange, violet or red) and switch on a **pure black background** for OLED screens; the dashboard remembers your choices.
 - **Everything persists** in one `data` folder.
 
-Built with Python 3.12, [discord.py](https://github.com/Rapptz/discord.py) and [FastAPI](https://fastapi.tiangolo.com/). The dashboard is plain HTML/CSS/JS with no build step.
+Built with Python 3.12, [discord.py](https://github.com/Rapptz/discord.py) (with its voice extras and FFmpeg), [feedparser](https://github.com/kurtmckee/feedparser) and [FastAPI](https://fastapi.tiangolo.com/). The dashboard is plain HTML/CSS/JS with no build step.
 
 ## Screenshots
 
@@ -24,7 +27,11 @@ The screenshots use made-up bots and data.
 
 ![The dashboard with the magenta accent on a pure black background](docs/dashboard-black.png)
 
-**On a phone** (emerald accent, and orange on pure black)
+**Voice sounds**: uploads and soundboard sounds, each with a switch for the random rotation
+
+![The sounds tab with uploaded sounds, the server's soundboard and Discord's built-in sounds](docs/sounds.png)
+
+**On a phone** (emerald accent, and orange on pure black with a server picked)
 
 <p>
   <img src="docs/phone-emerald.png" alt="The dashboard on a phone with the emerald accent" width="300">
@@ -40,6 +47,8 @@ larpbot/
 │   ├── main.py          # entrypoint: dashboard + every bot in one asyncio loop
 │   ├── manager.py       # starts/stops bots, keeps the bot list and tokens
 │   ├── bot.py           # one Discord client: replies, images, reactions, pings, Q&A, mirroring
+│   ├── voice.py         # joins busy voice channels and plays sounds
+│   ├── feeds.py         # RSS / Atom relay
 │   ├── web.py           # FastAPI: /api/bots and /api/bots/<id>/... endpoints
 │   ├── store.py         # per-bot settings.json (atomic writes)
 │   ├── activity.py      # per-bot recent-activity log
@@ -47,7 +56,7 @@ larpbot/
 │   └── static/          # dashboard UI
 ├── data/                # created on first run (the Docker volume)
 │   ├── larpbot.json     # bot list: names and TOKENS
-│   ├── bots/<id>/       # each bot's settings.json and uploads/
+│   ├── bots/<id>/       # each bot's settings.json, feeds_state.json and uploads/
 │   └── deleted/         # deleted bots are moved here, not erased
 ├── docs/               # screenshots for this README
 ├── Dockerfile, docker-entrypoint.sh, docker-compose.yml
@@ -73,7 +82,7 @@ Open **http://localhost:8000**, sign in with `admin` and your password, and clic
 2. Open **Bot**, click **Reset Token**, and copy the token.
 3. On the same page, under **Privileged Gateway Intents**, turn on **Message Content Intent**. Without it the bot can't read messages and won't start.
 4. In LarpBot, click **+ add bot** next to the bot names, give it a name and paste the token.
-5. Once its dot is green, click **invite** at the top of the bot's page. The link already includes the permissions LarpBot needs: View Channels, Send Messages, Send Messages in Threads, Embed Links, Attach Files, Read Message History, Add Reactions and Use External Emojis.
+5. Once its dot is green, click **invite** at the top of the bot's page. The link already includes the permissions LarpBot needs: View Channels, Send Messages, Send Messages in Threads, Embed Links, Attach Files, Read Message History, Add Reactions, Use External Emojis, and for voice: Connect, Speak, Use Soundboard and Use External Sounds. A bot invited before voice support existed doesn't have the voice permissions yet: open the invite link again (it keeps the bot in the server and just updates its role), or give its role those permissions in Server Settings → Roles.
 
 Each bot needs its own application and token. LarpBot won't let two bots use the same token.
 
@@ -85,11 +94,39 @@ The large bot names at the top switch between bots; everything below them belong
 - **name & token** renames it, replaces its token (it reconnects with the new one), and sets whether it starts automatically with LarpBot.
 - **delete** stops it and moves its folder to `data/deleted/`.
 
+## Multiple servers
+
+When the selected bot is in two or more servers, a row of server names appears above the tiles.
+
+- **all servers** shows the bot-wide settings. Every server uses these unless you change something for it.
+- **Pick a server** and everything you change on the page (probabilities, cooldowns, the on/off switch, pings, channel lists, voice and RSS switches, mirroring) applies to that server only. Settings it overrides get an accent-colored bar, the server's name gets a dot, and **use bot-wide settings** drops its overrides again.
+- Picking a server also narrows the channel pickers, server emojis, voice status and activity log to that server, so you don't wade through every server's channels at once.
+- The content lists (texts, images, reactions, questions, watched pings and sounds) are shared by every server. RSS feeds belong to the channel they post in.
+- The global cooldown counts per server, so a reply in one server doesn't hold the bot back in another.
+
+## Voice channels
+
+Turn on the **voice** tile (or **Join voice channels when people are in them** in the voice panel). Every 15 seconds, and whenever someone joins or leaves a voice channel, the bot checks each server:
+
+- If enough people (not bots; **people needed before it joins**, default 1) are in a voice channel it may use, it joins the busiest one. It stays in its channel while it's still busy, moves if that channel empties, and leaves when nobody's left. It never joins the AFK channel. The voice channel allowlist and blocklist work like the text ones.
+- While it's in a channel it plays one random sound every **min to max** seconds (default 60 to 300). The pool can include sounds uploaded in the **sounds** tab (played through FFmpeg at the volume you set), the server's own soundboard (shown in Discord like a normal soundboard click), and Discord's built-in soundboard sounds (off by default). Each source has its own switch.
+- **Sounds tab**: drag in MP3, OGG, OPUS, WAV, M4A, FLAC or WEBM files up to 10 MB. **listen** plays one in your browser; **play** plays it in Discord now. The soundboard section below lists the picked server's soundboard and Discord's built-in sounds, with a **play** button for each. If the bot isn't in voice yet, playing something makes it join the busiest voice channel first.
+- **Choosing which sounds play**: every sound, uploaded or soundboard, has a switch. Switched off, it's left out of the random picks but can still be played with its **play** button. **all on** / **all off** flip the whole soundboard list at once. Like other settings, these choices can be made per server.
+- **join now** puts the bot in a channel you pick, even with voice turned off. It stays until everyone leaves. **leave** makes it leave and not rejoin that server automatically for 10 minutes.
+
+Voice uses discord.py's voice support (PyNaCl, plus `davey` 0.1.x for Discord's end-to-end encrypted voice; 0.2 makes discord.py 2.7.1 silent) and FFmpeg, all included in the Docker image.
+
+## RSS feeds
+
+In the **rss feeds** tab, paste a feed URL and the channel to post in, and click **Add feed**. The first check only remembers what's already in the feed, so nothing old gets posted; after that, each new entry is posted once, oldest first, up to 5 per check. Feeds are checked every 10 minutes by default (**check each feed every**, at least 5). Each feed can have its own message template using `{title}`, `{link}`, `{author}`, `{summary}` and `{feed}`; the default is the title in bold with the link below. **check now** fetches a feed immediately, **pause** stops one feed, and **Post new feed entries** turns them all off (for the whole bot, or per server). Feed errors, like a 404 or a page that isn't a feed, show under the feed.
+
+Some sources that offer feeds: YouTube (`https://www.youtube.com/feeds/videos.xml?channel_id=<channel id>`), Reddit (`https://www.reddit.com/r/<name>/.rss`), most blogs and news sites, and GitHub releases (`https://github.com/<owner>/<repo>/releases.atom`).
+
 ## What each bot can do
 
 - **Random behavior** tile (the on/off tile): the master on/off for the selected bot. Off means it stays connected but does nothing on its own. Manual triggers still work.
 - **Probabilities**: the chance, per incoming message, of a text reply, an image or GIF, and a reaction. Each is rolled independently. If text and image both hit, they go out together in one message.
-- **Cooldowns**: the global cooldown is the minimum time between any two bot messages anywhere. The per-channel cooldown is the minimum time between bot messages in the same channel. By default reactions ignore cooldowns; tick “Cooldowns also limit reactions” to change that.
+- **Cooldowns**: the global cooldown is the minimum time between any two bot messages in the same server. The per-channel cooldown is the minimum time between bot messages in the same channel. By default reactions ignore cooldowns; tick “Cooldowns also limit reactions” to change that.
 - **Ignore other bots**: skips messages from bots and webhooks.
 - **Pings & questions**: these always answer instead of rolling the dice. They skip the normal cooldowns and use their own short per-user cooldown (default 5 seconds), but still obey the master switch, the channel lists and “ignore bots”.
   - **When pinged**: an @mention of the bot (or of its role), or a reply to one of its messages with the ping left on, gets a reply. Choose text, image, both, or a random pick of text or image, and optionally a reaction too. If the chosen list is empty, the bot reacts instead.
@@ -100,7 +137,7 @@ The large bot names at the top switch between bots; everything below them belong
 - **Text responses**: `{user}` becomes the author's display name and `{channel}` the channel name. Bot messages never ping anyone.
 - **Images & GIFs**: add direct links (Tenor/Giphy page links and direct `.gif` links both embed in Discord), or drag in PNG, JPG, GIF or WEBP files up to 10 MB.
 - **Reactions**: standard emoji like `😂`, or custom emoji as `<:name:id>` (`<a:name:id>` for animated). When the bot is online, “Server emojis” lists your server's custom emoji; click one to add it.
-- **Test now**: pick a channel and force a text, image, both, or a reaction to the latest message, ignoring probabilities and cooldowns.
+- **Test now**: pick a channel from the dropdown (grouped by server, or just the picked server's channels) and force a text, image, both, or a reaction to the latest message, ignoring probabilities and cooldowns.
 - **Activity**: the last 200 things the bot did, including failures such as missing permissions. Entries marked `*` came from the dashboard, `@` answered a ping, `?` answered a question, `=` copied a reaction, and `!` replied to a watched ping. This log is kept in memory and resets on restart.
 
 ## Where tokens are stored
@@ -127,7 +164,7 @@ The password travels over plain HTTP, which is fine at home but not across the i
 | `DASHBOARD_PORT` | `8000` | Dashboard port, inside and outside the container. |
 | `DASHBOARD_USER` / `DASHBOARD_PASSWORD` | `admin` / (empty) | Dashboard login. Set a password. |
 | `DATA_DIR` | `/data` | Where the bot list, settings and uploads live. |
-| `MAX_UPLOAD_MB` | `10` | Max size for uploaded images. |
+| `MAX_UPLOAD_MB` | `10` | Max size for uploaded images and sounds. |
 | `LOG_LEVEL` | `INFO` | Python log level. |
 
 Bot tokens no longer go in `.env`; they're managed in the dashboard.
@@ -142,12 +179,16 @@ set DASHBOARD_PASSWORD=something  # macOS/Linux: export DASHBOARD_PASSWORD=somet
 python -m app.main               # data goes to ./data
 ```
 
+Uploaded sounds need [FFmpeg](https://ffmpeg.org/download.html) on your `PATH` (Windows: `winget install ffmpeg`).
+
 ## Troubleshooting
 
 - **A bot shows “Message Content Intent is off”**: turn it on in the Developer Portal (Bot → Privileged Gateway Intents), then press **Start**.
 - **“Discord rejected the token”**: reset it in the Developer Portal and paste the new one under **name & token**.
 - **Port already in use**: something else is using that port. Change `DASHBOARD_PORT` in `.env` and run `docker compose up -d` again.
 - **Bot is online but never replies**: check its master switch, that the probabilities aren't 0, that the channel isn't blocked or missing from a non-empty allowlist, and the cooldowns. Use **test now**; failures show in the activity log.
+- **The bot won't join voice, or sounds fail**: check the activity log. Usually the bot is missing Connect, Speak or Use Soundboard in that channel (re-open the **invite** link to add them), or the channel is full. Soundboard sounds also need the server to have soundboard sounds, and Discord's built-in sounds need their switch on.
+- **A feed shows an error**: open the feed URL in a browser. It should show XML, not a normal web page. Some sites block unknown clients; try the site's other feed link if it has one.
 - **Permission errors on `./data` (Linux)**: run `sudo chown -R 1000:1000 data`.
 
 ## Contributing

@@ -13,7 +13,9 @@ log = logging.getLogger("larpbot")
 
 async def main() -> None:
     logging.basicConfig(level=config.LOG_LEVEL,
-                        format="%(asctime)s %(levelname)-7s %(name)s: %(message)s")
+                        format="%(asctime)s %(levelname)-7s %(bot)s%(name)s: %(message)s")
+    for handler in logging.getLogger().handlers:
+        handler.addFilter(config.BotNameFilter())
     manager = BotManager(config.DATA_DIR)
     if not config.DASHBOARD_PASSWORD:
         log.warning("DASHBOARD_PASSWORD is not set. Anyone who can reach the dashboard can see and "
