@@ -1,5 +1,6 @@
 """Runs any number of bots in one process and keeps the bot registry (names + tokens)."""
 import asyncio
+import contextvars
 import json
 import logging
 import os
@@ -84,7 +85,10 @@ class BotRuntime:
             raise ValueError("This bot has no token yet.")
         self.error = None
         self.client = LarpBot(self.store, self.activity)
-        self.task = asyncio.create_task(self._run(self.client, token), name=f"bot-{self.id}")
+        # Tasks inherit context, so everything this bot (and discord.py inside it) logs gets its name.
+        ctx = contextvars.copy_context()
+        ctx.run(config.CURRENT_BOT.set, self.meta["name"])
+        self.task = asyncio.create_task(self._run(self.client, token), name=f"bot-{self.id}", context=ctx)
 
     async def _run(self, client: LarpBot, token: str) -> None:
         err = None

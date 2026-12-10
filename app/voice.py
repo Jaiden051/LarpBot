@@ -159,8 +159,11 @@ class VoiceAutopilot:
 
     async def join(self, channel) -> bool:
         guild = channel.guild
-        if guild.voice_client is not None:  # a half-open connection left over from a drop
-            await guild.voice_client.disconnect(force=True)
+        if guild.voice_client is not None:
+            # discord.py is still connecting or reconnecting. Cutting it off here was the cause of
+            # stalled handshakes, so let it finish.
+            raise ValueError("The bot is still connecting to voice. Try again in a few seconds.")
+        started = time.monotonic()
         try:
             async with _connect_lock:
                 await channel.connect(self_deaf=False, timeout=30, reconnect=True)
@@ -170,7 +173,8 @@ class VoiceAutopilot:
                               ok=False, **where(channel), source="voice")
             return False
         self._next_sound.pop(guild.id, None)
-        self.activity.add("voice", f"Joined 🔊{channel.name} ({len(humans(channel))} here)",
+        self.activity.add("voice", f"Joined 🔊{channel.name} ({len(humans(channel))} here, "
+                          f"connected in {time.monotonic() - started:.1f}s)",
                           **where(channel), source="voice")
         return True
 
@@ -293,6 +297,8 @@ class VoiceAutopilot:
             if vc.channel != channel:
                 await vc.move_to(channel)
             return
+        if guild.voice_client is not None:
+            raise ValueError("The bot is still connecting to voice. Try again in a few seconds.")
         if not await self.join(channel):
             raise ValueError("Couldn't join that channel. See the activity log.")
 

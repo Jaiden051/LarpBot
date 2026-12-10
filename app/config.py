@@ -1,5 +1,7 @@
 """Environment-driven configuration."""
 import os
+import contextvars
+import logging
 from pathlib import Path
 
 DASHBOARD_HOST = os.getenv("DASHBOARD_HOST", "0.0.0.0")
@@ -17,3 +19,13 @@ ALLOWED_SOUND_EXTS = {".mp3", ".ogg", ".oga", ".opus", ".wav", ".m4a", ".flac", 
 # Threads, Embed Links, Attach Files, Read Message History, Add Reactions, Use External Emojis,
 # Connect, Speak, Use Soundboard, Use External Sounds.
 INVITE_PERMISSIONS = 274878286912 | (1 << 20) | (1 << 21) | (1 << 42) | (1 << 45)
+
+# Name of the bot a log line came from (set per bot task in manager.py), shown as [name] in logs.
+CURRENT_BOT: contextvars.ContextVar[str] = contextvars.ContextVar("larpbot_bot", default="")
+
+
+class BotNameFilter(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        name = CURRENT_BOT.get()
+        record.bot = f"[{name}] " if name else ""
+        return True
