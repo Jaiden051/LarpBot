@@ -17,7 +17,7 @@ DEFAULTS: dict = {
     "text_chance": 5.0,        # percent, 0-100
     "image_chance": 2.0,
     "reaction_chance": 10.0,
-    "global_cooldown": 30,     # seconds between any two bot messages
+    "global_cooldown": 30,     # seconds between any two bot messages in the same server
     "channel_cooldown": 120,   # seconds between bot messages in the same channel
     "cooldown_reactions": False,
     "mention_enabled": True,   # always answer when the bot is @mentioned
@@ -31,6 +31,20 @@ DEFAULTS: dict = {
     "mirror_removals": True,   # also remove when they remove theirs
     "allowed_channels": [],    # empty = all channels allowed
     "blocked_channels": [],    # always wins over the allowlist
+    # Voice: join voice channels where people are hanging out and play sounds now and then.
+    "voice_enabled": False,
+    "voice_min_members": 1,    # people (not bots) needed in a voice channel before the bot joins
+    "voice_interval_min": 60,  # seconds between sounds: a random time between min and max
+    "voice_interval_max": 300,
+    "voice_volume": 80,        # percent, for uploaded sounds
+    "voice_uploads": True,     # play sounds uploaded in the dashboard
+    "voice_soundboard": True,  # use the server's own soundboard sounds
+    "voice_default_sounds": False,  # use Discord's built-in soundboard sounds
+    "voice_allowed_channels": [],   # empty = any voice channel
+    "voice_blocked_channels": [],
+    # RSS / Atom feeds posted into channels.
+    "rss_enabled": True,
+    "rss_interval": 10,        # minutes between checks of each feed (whole bot, not per server)
     "texts": [
         {"id": "t-default-1", "text": "lol"},
         {"id": "t-default-2", "text": "real"},
@@ -42,14 +56,22 @@ DEFAULTS: dict = {
     ],
     "watches": [],             # {"id", "user_id" (or "*" for anyone), "label", "answers": [...]}
     "images": [],              # {"id", "kind": "url"|"upload", "value", "name"}
+    "sounds": [],              # {"id", "value" (file in uploads/), "name"}
+    "feeds": [],               # {"id", "url", "channel_id", "guild_id", "template", "enabled"}
     "reactions": [
         {"id": "r-default-1", "emoji": "😂"},
         {"id": "r-default-2", "emoji": "👀"},
         {"id": "r-default-3", "emoji": "🔥"},
     ],
+    # Per-server overrides: {"<guild id>": {"<setting>": value, ...}}. A server uses the bot-wide
+    # value for every setting it doesn't override.
+    "guilds": {},
 }
 
-LIST_KEYS = ("texts", "images", "reactions", "qa", "watches")
+LIST_KEYS = ("texts", "images", "reactions", "qa", "watches", "sounds", "feeds")
+# Settings a server can override. Content lists are shared by every server; rss_interval drives one
+# loop for the whole bot.
+GUILD_KEYS = tuple(k for k in DEFAULTS if k not in LIST_KEYS and k not in ("guilds", "rss_interval"))
 
 
 def new_id(prefix: str) -> str:
@@ -94,13 +116,41 @@ class Store:
         with self._lock:
             return copy.deepcopy(self._data)
 
-    def patch(self, changes: dict) -> dict:
+    def effective(self, guild_id=None) -> dict:
+        """Settings as one server sees them: bot-wide values with that server's overrides on top."""
         with self._lock:
+            data = copy.deepcopy(self._data)
+        if guild_id is not None:
+            data.update(data["guilds"].get(str(guild_id), {}))
+        return data
+
+    def patch(self, changes: dict, guild_id=None) -> dict:
+        """Change bot-wide settings, or with guild_id, that server's overrides."""
+        with self._lock:
+            if guild_id is None:
+                target = self._data
+                keys = [k for k in DEFAULTS if k not in LIST_KEYS and k != "guilds"]
+            else:
+                target = self._data["guilds"].setdefault(str(guild_id), {})
+                keys = GUILD_KEYS
             for key, value in changes.items():
-                if key in DEFAULTS and key not in LIST_KEYS:
-                    self._data[key] = value
+                if key in keys:
+                    target[key] = value
             self._save()
-            return copy.deepcopy(self._data)
+        return self.effective(guild_id)
+
+    def reset_guild(self, guild_id, key: str | None = None) -> dict:
+        """Drop a server's overrides (all of them, or one setting) so it follows the bot-wide values."""
+        with self._lock:
+            overrides = self._data["guilds"].get(str(guild_id), {})
+            if key is None:
+                overrides.clear()
+            else:
+                overrides.pop(key, None)
+            if not overrides:
+                self._data["guilds"].pop(str(guild_id), None)
+            self._save()
+        return self.effective(guild_id)
 
     def add_item(self, list_key: str, item: dict) -> dict:
         with self._lock:

@@ -12,6 +12,8 @@ LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
 # Discord's upload limit for regular servers is 10 MiB.
 MAX_UPLOAD_BYTES = int(os.getenv("MAX_UPLOAD_MB", "10")) * 1024 * 1024
 ALLOWED_UPLOAD_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".webp"}
+ALLOWED_SOUND_EXTS = {".mp3", ".ogg", ".oga", ".opus", ".wav", ".m4a", ".flac", ".webm"}
 # Permissions for the generated invite link: View Channels, Send Messages, Send Messages in
-# Threads, Embed Links, Attach Files, Read Message History, Add Reactions, Use External Emojis.
-INVITE_PERMISSIONS = 274878286912
+# Threads, Embed Links, Attach Files, Read Message History, Add Reactions, Use External Emojis,
+# Connect, Speak, Use Soundboard, Use External Sounds.
+INVITE_PERMISSIONS = 274878286912 | (1 << 20) | (1 << 21) | (1 << 42) | (1 << 45)

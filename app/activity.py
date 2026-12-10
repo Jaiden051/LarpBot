@@ -10,15 +10,16 @@ class ActivityLog:
         self._ids = itertools.count(1)
 
     def add(self, kind: str, detail: str, *, ok: bool = True, channel: str = "",
-            guild: str = "", source: str = "random") -> dict:
+            guild: str = "", guild_id: str = "", source: str = "random") -> dict:
         entry = {
             "id": next(self._ids),
             "ts": time.time(),
-            "kind": kind,          # text | image | reaction | system | error
+            "kind": kind,          # text | image | reaction | voice | rss | system | error
             "detail": detail,
             "ok": ok,
             "channel": channel,
             "guild": guild,
+            "guild_id": str(guild_id or ""),
             "source": source,      # random | manual | system
         }
         self._items.append(entry)
@@ -29,3 +30,11 @@ class ActivityLog:
 
     def clear(self) -> None:
         self._items.clear()
+
+
+def where(channel) -> dict:
+    """Where something happened in Discord, as keyword arguments for ActivityLog.add."""
+    name = getattr(channel, "name", None) or str(getattr(channel, "id", "?"))
+    guild = getattr(channel, "guild", None)
+    return {"channel": f"#{name}", "guild": getattr(guild, "name", "") or "",
+            "guild_id": str(getattr(guild, "id", "") or getattr(channel, "guild_id", "") or "")}

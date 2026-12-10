@@ -9,6 +9,11 @@ WORKDIR /srv/larpbot
 
 RUN useradd --create-home --uid 1000 app
 
+# FFmpeg plays uploaded sounds in voice channels.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ffmpeg \
+ && rm -rf /var/lib/apt/lists/*
+
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 

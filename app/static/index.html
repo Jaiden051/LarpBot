@@ -48,6 +48,11 @@
 </section>
 
 <main id="main" class="page">
+  <section class="scope" id="scope" hidden aria-label="Servers">
+    <nav class="subpivot servers" id="guild-tabs" aria-label="Pick a server"></nav>
+    <p class="scope-note" id="scope-note"></p>
+  </section>
+
   <section class="tiles" aria-label="Overview">
     <div class="tile wide t-status" id="tile-status">
       <div class="face face-a">
@@ -86,8 +91,15 @@
     <button class="tile t-count" data-pane="reactions" style="--c: var(--green)"><span class="big" data-count="reactions">0</span><span class="t-label">reactions</span></button>
     <button class="tile t-count" data-pane="qa" style="--c: var(--magenta)"><span class="big" data-count="qa">0</span><span class="t-label">questions</span></button>
     <button class="tile t-count" data-pane="watches" style="--c: var(--violet)"><span class="big" data-count="watches">0</span><span class="t-label">watched pings</span></button>
+    <label class="tile t-master t-voice" title="Join voice channels when people are in them and play sounds">
+      <input type="checkbox" data-key="voice_enabled" class="setting">
+      <span class="big on-text">on</span><span class="big off-text">off</span>
+      <span class="t-label" id="voice-tile-label">voice</span>
+    </label>
+    <button class="tile t-count" data-pane="sounds" style="--c: var(--crimson)"><span class="big" data-count="sounds">0</span><span class="t-label">sounds</span></button>
+    <button class="tile t-count" data-pane="feeds" style="--c: var(--amber)"><span class="big" data-count="feeds">0</span><span class="t-label">rss feeds</span></button>
     <div class="tile wide t-steel t-split">
-      <div><span class="big"><span data-show="global_cooldown">0</span><small>s</small></span><span class="t-label">global cooldown</span></div>
+      <div><span class="big"><span data-show="global_cooldown">0</span><small>s</small></span><span class="t-label">server cooldown</span></div>
       <div class="right"><span class="big"><span data-show="channel_cooldown">0</span><small>s</small></span><span class="t-label">per channel</span></div>
     </div>
   </section>
@@ -109,7 +121,7 @@
 
     <section class="panel">
       <h2>behavior</h2>
-      <div class="field-row"><label for="global_cooldown">global cooldown</label>
+      <div class="field-row"><label for="global_cooldown">cooldown per server</label>
         <span class="numwrap"><input id="global_cooldown" type="number" min="0" max="86400" data-key="global_cooldown" class="setting num"><span>sec</span></span></div>
       <div class="field-row"><label for="channel_cooldown">per-channel cooldown</label>
         <span class="numwrap"><input id="channel_cooldown" type="number" min="0" max="86400" data-key="channel_cooldown" class="setting num"><span>sec</span></span></div>
@@ -134,6 +146,37 @@
       <label class="check"><input type="checkbox" data-key="mention_react" class="setting"> Also react with a random emoji</label>
       <div class="field-row"><label for="direct_cooldown">cooldown per user</label>
         <span class="numwrap"><input id="direct_cooldown" type="number" min="0" max="86400" data-key="direct_cooldown" class="setting num"><span>sec</span></span></div>
+    </section>
+
+    <section class="panel">
+      <h2>voice</h2>
+      <p class="hint">Joins the busiest voice channel when people are in it, plays a random sound every so often, and leaves when they go. The bot needs the Connect, Speak and Use Soundboard permissions.</p>
+      <label class="check"><input type="checkbox" data-key="voice_enabled" class="setting"> Join voice channels when people are in them</label>
+      <div class="field-row"><label for="voice_min_members">people needed before it joins</label>
+        <span class="numwrap"><input id="voice_min_members" type="number" min="1" max="99" data-key="voice_min_members" class="setting num"></span></div>
+      <div class="field-row"><label for="voice_interval_min">a sound every</label>
+        <span class="numwrap"><input id="voice_interval_min" type="number" min="5" max="86400" data-key="voice_interval_min" class="setting num" aria-label="Shortest gap between sounds, in seconds"><span>to</span>
+          <input type="number" min="5" max="86400" data-key="voice_interval_max" class="setting num" aria-label="Longest gap between sounds, in seconds"><span>sec</span></span></div>
+      <div class="slider-row"><label for="voice_volume">volume of uploaded sounds</label>
+        <input id="voice_volume" type="range" min="0" max="200" step="5" data-key="voice_volume" class="setting">
+        <span class="numwrap"><input type="number" min="0" max="200" step="5" data-key="voice_volume" class="setting num" aria-label="Volume percent"><span>%</span></span></div>
+      <label class="check"><input type="checkbox" data-key="voice_uploads" class="setting"> Play sounds uploaded here</label>
+      <label class="check"><input type="checkbox" data-key="voice_soundboard" class="setting"> Use the server's soundboard</label>
+      <label class="check"><input type="checkbox" data-key="voice_default_sounds" class="setting"> Use Discord's built-in soundboard sounds</label>
+      <details class="voice-lists">
+        <summary>only some voice channels</summary>
+        <p class="hint">Voice channel IDs, one per line. An empty allowlist means any voice channel except the AFK one.</p>
+        <div class="two-col">
+          <label class="stack"><span class="caps">allowlist</span><textarea id="voice_allowed_channels" rows="3" placeholder="123456789012345678"></textarea></label>
+          <label class="stack"><span class="caps">blocklist</span><textarea id="voice_blocked_channels" rows="3" placeholder="123456789012345678"></textarea></label>
+        </div>
+        <div class="row"><button id="save-voice-channels" class="btn primary">save voice channels</button></div>
+      </details>
+      <ul id="voice-now" class="voice-now"></ul>
+      <div class="row wrap">
+        <select id="voice-join-channel" class="grow" aria-label="Voice channel to join"><option value="">Pick a voice channel…</option></select>
+        <button id="voice-join" class="btn">join now</button>
+      </div>
     </section>
 
     <section class="panel">
@@ -172,8 +215,11 @@
       <button data-pane="reactions">reactions <span class="count" id="reactions-count"></span></button>
       <button data-pane="qa">q&amp;a <span class="count" id="qa-count"></span></button>
       <button data-pane="watches">when someone's pinged <span class="count" id="watches-count"></span></button>
+      <button data-pane="sounds">sounds <span class="count" id="sounds-count"></span></button>
+      <button data-pane="feeds">rss feeds <span class="count" id="feeds-count"></span></button>
       <button data-pane="mirror">mirror reactions</button>
     </nav>
+    <p class="hint" id="lists-shared" hidden>These lists are shared by every server. RSS feeds and mirror settings below follow the server picked at the top.</p>
 
     <div class="pane" id="pane-texts">
       <p class="hint">Use <code>{user}</code> for the author's name and <code>{channel}</code> for the channel name.</p>
@@ -237,6 +283,39 @@
           <button type="button" id="watch-cancel" class="btn" hidden>Cancel</button></div>
       </form>
       <ul id="watches" class="list"></ul>
+    </div>
+
+    <div class="pane" id="pane-sounds" hidden>
+      <p class="hint">Sounds the bot plays in voice channels. Press <b>play</b> to hear one in Discord now: if the bot isn't in voice yet, it joins the busiest voice channel first.</p>
+      <label id="sound-dropzone" class="dropzone">
+        <input type="file" id="sound-file" accept=".mp3,.ogg,.oga,.opus,.wav,.m4a,.flac,.webm,audio/*" multiple hidden>
+        Drop sounds here or tap to upload (MP3, OGG, WAV, M4A, FLAC, up to 10 MB)
+      </label>
+      <ul id="sounds" class="list grid-list"></ul>
+      <div class="row wrap sb-head">
+        <span class="caps">soundboard</span>
+        <button id="play-random" class="btn small">play something random</button>
+      </div>
+      <p class="hint" id="soundboard-hint">Start the bot to see its servers' soundboard sounds.</p>
+      <div id="soundboard" class="chips"></div>
+    </div>
+
+    <div class="pane" id="pane-feeds" hidden>
+      <p class="hint">Posts new entries from RSS or Atom feeds, such as blogs, news sites, YouTube channels (<code>https://www.youtube.com/feeds/videos.xml?channel_id=…</code>) or subreddits (<code>https://www.reddit.com/r/name/.rss</code>). Entries already in a feed when you add it are skipped, so only new ones get posted.</p>
+      <label class="check"><input type="checkbox" data-key="rss_enabled" class="setting"> Post new feed entries</label>
+      <div class="field-row"><label for="rss_interval">check each feed every</label>
+        <span class="numwrap"><input id="rss_interval" type="number" min="5" max="1440" data-key="rss_interval" class="setting num bot-wide"><span>min</span></span></div>
+      <form id="feed-form" class="qa-form">
+        <div class="row wrap">
+          <input id="feed-url" class="grow" type="url" maxlength="2000" placeholder="Feed URL, e.g. https://www.reddit.com/r/aww/.rss" aria-label="Feed URL" required>
+          <input id="feed-channel" class="grow" list="channel-list" placeholder="Channel to post in (ID)" aria-label="Channel to post in" required>
+        </div>
+        <textarea id="feed-template" rows="2" maxlength="1000" placeholder="Message template. Empty means: **{title}** and the link on the next line" aria-label="Message template"></textarea>
+        <p class="hint">Template placeholders: <code>{title}</code> <code>{link}</code> <code>{author}</code> <code>{summary}</code> <code>{feed}</code></p>
+        <div class="row"><button id="feed-submit" class="btn primary">Add feed</button>
+          <button type="button" id="feed-cancel" class="btn" hidden>Cancel</button></div>
+      </form>
+      <ul id="feeds" class="list"></ul>
     </div>
 
     <div class="pane" id="pane-mirror" hidden>
