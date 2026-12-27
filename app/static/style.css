@@ -188,6 +188,13 @@ h2 .btn { margin-left: auto; }
 .list.grid-list li { flex-wrap: nowrap; }
 .list li .txt { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 .list li input { flex: 1 1 180px; }
+.txt-col { flex: 1 1 160px; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.list li .txt-col .txt { flex: none; max-width: 100%; }
+/* How often a text or image gets picked. Brighter when it's not "normal". */
+.rarity { min-height: 30px; padding: 0 4px; font-size: 13px; color: var(--muted); background: var(--surface-3); border: 1px solid transparent; max-width: 100%; }
+.rarity.on { color: #fff; font-weight: 600; border-color: var(--dim); }
+.rarity:focus-visible { border-color: #fff; }
+.gallery .tile .rarity { display: block; width: 100%; min-height: 36px; }
 .list li.editing { background: color-mix(in srgb, var(--accent) 30%, var(--surface)); }
 .list li.empty { background: none; padding-left: 0; }
 .empty { color: var(--muted); font-size: 14px; padding: 8px 0; }

@@ -267,6 +267,36 @@ $("#channel-picker").addEventListener("change", async e => {
   e.target.value = "";
 });
 
+// ---------- rarity (texts + images) ----------
+// Each option shows the share of picks this item would get with it, next to everything else in the list.
+const RARITY = [[3, "often"], [1, "normal"], [0.3, "uncommon"], [0.1, "rare"], [0.01, "very rare"]];
+const weightOf = item => item.weight ?? 1;
+function fmtShare(p) {
+  if (p >= 99.95) return "100%";
+  if (p >= 10) return Math.round(p) + "%";
+  return p < 0.01 ? "<0.01%" : +p.toPrecision(p < 1 ? 1 : 2) + "%";
+}
+function raritySelect(kind, item) {
+  const sel = h("select", { class: "rarity", "data-id": item.id, "aria-label": "How often this gets picked", title: "How often this gets picked" });
+  sel.addEventListener("change", async () => {
+    try { Object.assign(item, await api("PUT", `/api/${kind}/${item.id}/weight`, { weight: +sel.value })); toast("Saved"); }
+    catch (e) { fail(e); }
+    refreshRarity(kind);
+  });
+  return sel;
+}
+function refreshRarity(kind) {
+  const items = settings[kind], total = items.reduce((sum, i) => sum + weightOf(i), 0);
+  for (const sel of $$(`#${kind} .rarity`)) {
+    const item = items.find(i => i.id === sel.dataset.id); if (!item) continue;
+    const w = weightOf(item);
+    const levels = RARITY.some(([v]) => v === w) ? RARITY : [...RARITY, [w, `weight ${w}`]]; // set through the API
+    sel.replaceChildren(...levels.map(([v, name]) => h("option", { value: v }, `${name} · ${fmtShare(100 * v / (total - w + v))}`)));
+    sel.value = w;
+    sel.classList.toggle("on", w !== 1);
+  }
+}
+
 // ---------- texts ----------
 function renderTexts() {
   const ul = $("#texts"); ul.replaceChildren();
@@ -274,10 +304,13 @@ function renderTexts() {
   if (!settings.texts.length) ul.append(h("li", { class: "empty" }, "No responses yet."));
   for (const item of settings.texts) {
     const li = h("li", {});
-    const view = () => li.replaceChildren(
-      h("span", { class: "txt" }, item.text),
-      h("button", { class: "btn small", onclick: edit }, "Edit"),
-      h("button", { class: "btn small danger", onclick: () => remove("texts", item.id) }, "Delete"));
+    const view = () => {
+      li.replaceChildren(
+        h("div", { class: "txt-col" }, h("span", { class: "txt" }, item.text), raritySelect("texts", item)),
+        h("button", { class: "btn small", onclick: edit }, "Edit"),
+        h("button", { class: "btn small danger", onclick: () => remove("texts", item.id) }, "Delete"));
+      refreshRarity("texts");
+    };
     const edit = () => {
       const input = h("input", { value: item.text, maxlength: 2000 });
       const save = async () => {
@@ -291,6 +324,7 @@ function renderTexts() {
     };
     view(); ul.append(li);
   }
+  refreshRarity("texts");
 }
 $("#text-form").addEventListener("submit", async e => {
   e.preventDefault();
@@ -310,8 +344,9 @@ function renderImages() {
       h("a", { href: src, target: "_blank", rel: "noopener noreferrer" }, h("img", { src, alt: label, loading: "lazy", referrerpolicy: "no-referrer" })),
       h("span", { class: "badge" }, item.kind === "url" ? "URL" : "Upload"),
       h("button", { class: "btn small del", title: "Delete", onclick: () => remove("images", item.id) }, "✕"),
-      h("div", { class: "meta" }, label)));
+      h("div", { class: "meta" }, label), raritySelect("images", item)));
   }
+  refreshRarity("images");
 }
 $("#image-form").addEventListener("submit", async e => {
   e.preventDefault();

@@ -25,6 +25,7 @@ DEFAULTS: dict = {
     "mention_react": False,    # also add a random reaction to the ping
     "qa_enabled": True,        # answer messages that match a saved question
     "watch_enabled": True,     # reply when a watched user is pinged
+    "allow_pings": False,      # let {mention} and <@user id> in responses notify people (never @everyone or roles)
     "direct_cooldown": 5,      # seconds per user between ping / Q&A replies
     "mirror_enabled": False,   # copy reactions from the users below
     "mirror_user_ids": [],
@@ -46,6 +47,7 @@ DEFAULTS: dict = {
     # RSS / Atom feeds posted into channels.
     "rss_enabled": True,
     "rss_interval": 10,        # minutes between checks of each feed (whole bot, not per server)
+    # Texts and images can carry a "weight": how often they get picked next to the others (missing = 1).
     "texts": [
         {"id": "t-default-1", "text": "lol"},
         {"id": "t-default-2", "text": "real"},
