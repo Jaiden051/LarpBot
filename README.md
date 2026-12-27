@@ -19,6 +19,7 @@ A self-hosted Discord bot manager. Run any number of bots from one Docker contai
 - **Stats.** The most used replies, images, reactions and sounds, and the busiest channels, over the last 24 hours, 7 days, 30 days or all time.
 - **Safeguards.** A master on/off switch per bot, a channel allowlist and blocklist, an option to ignore other bots, and bot messages can't ping anyone unless you allow it (never @everyone or roles).
 - **Dashboard.** A Metro-style tile dashboard that works on desktops, tablets and phones, with built-in test buttons, an activity log that survives restarts, drag-and-drop image uploads, a server emoji picker and a one-click invite link. Tiles and pages animate in the Windows 8 / Windows Phone style; a **Reduce motion** switch at the bottom of the page turns that off (it defaults to your device's setting). Pick one of six accent colors (cobalt, magenta, emerald, orange, violet or red) and switch on a **pure black background** for OLED screens; the dashboard remembers your choices.
+- **Backup and copy.** Download a bot's whole setup as one file, restore it later, or copy it into a new bot. Tokens and API keys are never included.
 - **Everything persists** in one `data` folder.
 
 Built with Python 3.12, [discord.py](https://github.com/Rapptz/discord.py) (with its voice extras and FFmpeg), [feedparser](https://github.com/kurtmckee/feedparser) and [FastAPI](https://fastapi.tiangolo.com/). The dashboard is plain HTML/CSS/JS with no build step.
@@ -60,12 +61,14 @@ larpbot/
 │   ├── feeds.py         # RSS / Atom relay
 │   ├── web.py           # FastAPI: /api/bots and /api/bots/<id>/... endpoints
 │   ├── store.py         # per-bot settings.json (atomic writes)
+│   ├── backup.py        # writes and reads bot backups (.zip)
 │   ├── activity.py      # per-bot activity log and stats (SQLite)
 │   ├── config.py        # environment variables
 │   └── static/          # dashboard UI
 ├── data/                # created on first run (the Docker volume)
 │   ├── larpbot.json     # bot list: names and TOKENS, plus the AI service and its API KEYS
 │   ├── bots/<id>/       # each bot's settings.json, activity.db, feeds_state.json, ai_usage.json and uploads/
+│   ├── backups/         # a bot's old setup, saved each time a restore replaces it
 │   └── deleted/         # deleted bots are moved here, not erased
 ├── docs/               # screenshots for this README
 ├── Dockerfile, docker-entrypoint.sh, docker-compose.yml
@@ -101,7 +104,19 @@ The large bot names at the top switch between bots; everything below them belong
 
 - **start / stop / restart** the bot without touching the others or the container.
 - **name & token** renames it, replaces its token (it reconnects with the new one), and sets whether it starts automatically with LarpBot.
+- **backup & copy** downloads a backup, copies the bot, or restores a backup (see below).
 - **delete** stops it and moves its folder to `data/deleted/`.
+
+### Backups and copies
+
+A backup is a `.zip` with the bot's settings, per-server settings, lists, uploaded images and sounds. Tokens and AI API keys are never in it, but everything else you typed is, including server, channel and user IDs and feed addresses, so look it over before you share it. The activity log and stats aren't included: a copy starts at zero, and restoring into a bot keeps the ones it has.
+
+- **Download backup** saves the file to your computer.
+- **Make a copy** creates a new bot with the same setup. Give the copy its own token to start it.
+- **Restore** replaces the selected bot's setup and keeps its name and token. The setup it had before is saved to `data/backups/` first (the last 5 per bot), and those files can be restored the same way.
+- To restore into a new bot, for example on another computer, click **+ add bot** and pick the file there.
+
+If another bot already posts the same RSS feed to the same channel, the copied feed starts out paused so entries don't show up twice.
 
 ## Multiple servers
 

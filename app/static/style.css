@@ -262,6 +262,10 @@ details summary { cursor: pointer; color: var(--muted); font-size: 14px; margin-
 .dlg .check input:checked::after { background: var(--accent); }
 .dlg input:focus { border-color: #000; }
 .dlg .btn.primary { background: #fff; color: var(--accent); border-color: #fff; }
+.dlg h3 { margin: 24px 0 8px; font-size: 18px; font-weight: 600; }
+.dlg a.btn { color: var(--accent); display: inline-flex; align-items: center; }
+.dlg input[type=file] { padding: 8px 12px; }
+.dlg-row { display: flex; flex-wrap: wrap; gap: var(--gap); } .dlg-row input { flex: 1 1 220px; min-width: 0; }
 .row.end { justify-content: flex-end; margin: 18px 0 0; }
 .help { margin-bottom: 6px; font-size: 14px; } .help summary { color: #fff; text-decoration: underline; }
 .help ol { padding-left: 20px; } .help a { color: #fff; } .help .hint { color: #e6ecff; }

@@ -165,6 +165,12 @@ class Store:
             self._save()
         return self.effective(guild_id)
 
+    def replace(self, data: dict) -> None:
+        """Swap in a whole other setup, e.g. from a backup. Anything it doesn't have gets the default."""
+        with self._lock:
+            self._data = copy.deepcopy({key: data.get(key, default) for key, default in DEFAULTS.items()})
+            self._save()
+
     def add_item(self, list_key: str, item: dict) -> dict:
         with self._lock:
             item = {"id": new_id(list_key[0]), **item}

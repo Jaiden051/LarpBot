@@ -13,10 +13,11 @@ from pathlib import Path
 
 import discord
 
-from . import config
+from . import backup, config
 from .activity import ActivityLog
 from .ai import AIResponder, AIService
 from .bot import LarpBot
+from .feeds import STATE_FILE, FeedState
 from .store import Store
 
 log = logging.getLogger("larpbot.manager")
@@ -207,6 +208,61 @@ class BotManager:
             await rt.stop()
             await rt.start()
         return rt
+
+    # -- copies and backups ------------------------------------------------
+    def _pause_shared_feeds(self, settings: dict, bot_id: str | None = None) -> int:
+        """Switch off feeds that another bot already posts to the same channel, so entries don't show up twice."""
+        taken = {(f["url"], f["channel_id"]) for rt in self.bots.values() if rt.id != bot_id
+                 for f in rt.store.snapshot()["feeds"] if f.get("enabled", True)}
+        paused = 0
+        for feed in settings["feeds"]:
+            if feed.get("enabled", True) and (feed["url"], feed["channel_id"]) in taken:
+                feed["enabled"] = False
+                paused += 1
+        return paused
+
+    async def clone(self, bot_id: str, name: str) -> tuple[BotRuntime, int]:
+        """Copy a bot's setup into a new bot without a token. Also returns how many feeds were switched off."""
+        source = self.bots[bot_id]
+        settings = source.store.snapshot()
+        paused = self._pause_shared_feeds(settings)
+        rt = self.create(name, autostart=source.meta.get("autostart", True))
+        for item in backup.uploads_in(settings):
+            path = source.store.uploads_dir / item["value"]
+            if path.is_file():
+                await asyncio.to_thread(shutil.copyfile, path, rt.store.uploads_dir / path.name)
+        rt.store.replace(settings)
+        return rt, paused
+
+    async def restore_new(self, saved: backup.Backup, name: str = "", token: str = "") -> tuple[BotRuntime, int]:
+        paused = self._pause_shared_feeds(saved.settings)
+        rt = self.create(name.strip() or saved.name, token, saved.autostart)
+        await asyncio.to_thread(saved.move_uploads, rt.store.uploads_dir)
+        rt.store.replace(saved.settings)
+        return rt, paused
+
+    async def restore_into(self, bot_id: str, saved: backup.Backup) -> int:
+        """Replace a bot's setup, keeping its name and token. The old setup is saved to data/backups/ first."""
+        rt = self.bots[bot_id]
+        await asyncio.to_thread(backup.write_safety_copy, self.data_dir / "backups", rt.id, rt.meta["name"],
+                                rt.meta.get("autostart", True), rt.store.snapshot(), rt.store.uploads_dir)
+        await asyncio.to_thread(saved.move_uploads, rt.store.uploads_dir)
+        paused = self._pause_shared_feeds(saved.settings, bot_id)
+        old = rt.store.snapshot()
+        rt.store.replace(saved.settings)
+        for item in backup.uploads_in(old):
+            (rt.store.uploads_dir / item["value"]).unlink(missing_ok=True)
+        # Feeds that stay the same keep their list of posted entries; the others start over.
+        live = rt.client is not None and rt.running
+        state = rt.client.feeds.state if live else FeedState(rt.store.data_dir / STATE_FILE)
+        kept = {(f["id"], f["url"]) for f in saved.settings["feeds"]}
+        for feed in old["feeds"]:
+            if (feed["id"], feed["url"]) not in kept:
+                state.drop(feed["id"])
+        if live:
+            rt.client.voice.poke()
+        rt.activity.add("system", "Setup restored from a backup", source="system")
+        return paused
 
     async def delete(self, bot_id: str) -> None:
         rt = self.bots.pop(bot_id)
