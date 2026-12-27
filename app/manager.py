@@ -35,7 +35,7 @@ class BotRuntime:
         self.meta = meta
         self.dir = data_dir / "bots" / meta["id"]
         self.store = Store(self.dir)
-        self.activity = ActivityLog()
+        self.activity = ActivityLog(self.dir)
         self.ai = AIResponder(ai_service, self.dir)
         self.client: LarpBot | None = None
         self.task: asyncio.Task | None = None
@@ -267,6 +267,7 @@ class BotManager:
     async def delete(self, bot_id: str) -> None:
         rt = self.bots.pop(bot_id)
         await rt.stop()
+        rt.activity.close()  # Windows can't move an open file
         self.save()
         # Keep the files in case of a mistake: move them to data/deleted/.
         if rt.dir.exists():
@@ -281,4 +282,6 @@ class BotManager:
 
     async def stop_all(self) -> None:
         await asyncio.gather(*(rt.stop() for rt in self.bots.values()), return_exceptions=True)
+        for rt in self.bots.values():
+            rt.activity.close()
         await self.ai.close()

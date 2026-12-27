@@ -118,7 +118,7 @@ function playPageEnter() {
     const d = Math.min(420, Math.round((r.left - box.left) * 0.32 + (r.top - box.top) * 0.12));
     t.style.setProperty("--d", d + "ms"); last = Math.max(last, d);
   }
-  const sections = [...$$(".hub > .panel"), $(".lists"), $(".activity-panel")];
+  const sections = [...$$(".hub > .panel"), $(".lists"), $(".stats-panel"), $(".activity-panel")];
   sections.forEach((el, i) => el.style.setProperty("--d", (last + 80 + i * 60) + "ms"));
   playEnter(tiles, last + 700);
   playEnter($("#main"), last + 80 + sections.length * 60 + 700);
@@ -581,7 +581,8 @@ async function selectBot(id) {
   guilds = []; channels = []; emojis = []; voiceState = []; feedStatus = {};
   $("#scope").hidden = true; soundboard = []; $("#soundboard").replaceChildren(); renderVoice();
   $("#tile-status").classList.remove("show-b");
-  $("#activity").replaceChildren();
+  $("#activity").replaceChildren(); $("#older-activity").hidden = true;
+  $("#stats").replaceChildren(); $("#stats-totals").replaceChildren(); statsShown = "";
   $("#channel-picker").replaceChildren(h("option", { value: "" }, "Pick a channel to copy its ID…"));
   $("#channel-list").replaceChildren(); $("#server-emojis").replaceChildren(); $("#server-emojis-box").hidden = true;
   $("#trigger-channel").replaceChildren(h("option", { value: "" }, "Start the bot to pick a channel…"));
@@ -595,7 +596,7 @@ async function selectBot(id) {
   try {
     settings = await api("GET", scoped("/api/settings"));
     if (id !== botId) return; // another bot was picked while this one loaded
-    renderSettings(); playPageEnter(); liveReady = true; pollActivity(); loadFeedStatus();
+    renderSettings(); playPageEnter(); liveReady = true; pollActivity(); loadStats(); loadFeedStatus();
   }
   catch (e) { fail(e); }
 }
@@ -737,7 +738,7 @@ async function setScope(id) {
   scope = id; if (id) localStorage.setItem(scopeKey(), id); else localStorage.removeItem(scopeKey());
   try { settings = await api("GET", scoped("/api/settings")); } catch (e) { return fail(e); }
   renderSettings(); renderPickers(); loadSoundboard(); renderVoice();
-  lastActivityId = 0; pollActivity();
+  lastActivityId = 0; pollActivity(); loadStats();
   if (liveReady) for (const el of [...$$(".hub > .panel"), $(".lists")]) playEnter(el, 600);
 }
 async function resetScope() {
@@ -1012,32 +1013,116 @@ function setLatest(a, flip = false) {
   };
   if (flip) flipTile($("#latest").closest(".tile"), show); else show();
 }
-const fmtTime = ts => new Date(ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+const fmtTime = ts => {
+  const d = new Date(ts * 1000);
+  return d.toDateString() === new Date().toDateString()
+    ? d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })
+    : d.toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+};
+const ACTIVITY_PAGE = 200; // entries the API sends at a time
+let olderShown = false;    // "show older" was used, so stop trimming the list
+function activityRow(a) {
+  const where = [a.guild, a.channel].filter(Boolean).join(" › ");
+  return h("li", { class: a.ok ? "" : "fail", "data-id": a.id },
+    h("span", { class: "time" }, fmtTime(a.ts)),
+    h("span", { class: "kind" }, a.kind + ({ manual: "*", mention: "@", qa: "?", mirror: "=", watch: "!", voice: "", rss: "", ai: "" }[a.source] || "")),
+    h("span", {}, h("span", { class: "what" }, a.detail), where ? h("div", { class: "where" }, where) : null));
+}
 async function pollActivity() {
+  const after = lastActivityId, forBot = botId, forScope = scope;
   try {
-    const all = await api("GET", `/api/activity?after=${lastActivityId}`);
-    const ul = $("#activity");
-    const fresh = lastActivityId === 0;
-    for (const a of all) lastActivityId = Math.max(lastActivityId, a.id);
-    const items = all.filter(a => inScope(a.guild_id));
-    if (fresh) { ul.replaceChildren(); setLatest(null); }
-    // Flip the "latest activity" tile once when something new arrives, but not when a bot's log first loads.
-    if (items.length) setLatest(items[items.length - 1], !fresh && liveReady);
-    for (const a of items) {
-      const where = [a.guild, a.channel].filter(Boolean).join(" › ");
-      ul.prepend(h("li", { class: a.ok ? "" : "fail" },
-        h("span", { class: "time" }, fmtTime(a.ts)),
-        h("span", { class: "kind" }, a.kind + ({ manual: "*", mention: "@", qa: "?", mirror: "=", watch: "!", voice: "", rss: "", ai: "" }[a.source] || "")),
-        h("span", {}, h("span", { class: "what" }, a.detail), where ? h("div", { class: "where" }, where) : null)));
+    const items = await api("GET", scoped(`/api/activity?after=${after}`));
+    // Another bot or server was picked, or another poll already added these, while this one loaded.
+    if (forBot !== botId || forScope !== scope || after !== lastActivityId) return;
+    const ul = $("#activity"), older = $("#older-activity");
+    const fresh = after === 0 || items.length >= ACTIVITY_PAGE; // a full page may have skipped some: start over
+    if (fresh) { ul.replaceChildren(); setLatest(null); olderShown = false; older.hidden = items.length < ACTIVITY_PAGE; }
+    if (items.length) {
+      lastActivityId = items[items.length - 1].id;
+      // Flip the "latest activity" tile once when something new arrives, but not when a bot's log first loads.
+      setLatest(items[items.length - 1], !fresh && liveReady);
+      loadStats();
     }
-    while (ul.children.length > 200) ul.lastChild.remove();
+    for (const a of items) ul.prepend(activityRow(a));
+    while (!olderShown && ul.children.length > ACTIVITY_PAGE) { ul.lastChild.remove(); older.hidden = false; }
     if (!ul.children.length) ul.append(h("li", { class: "empty" }, "Nothing yet. * = triggered from the dashboard, @ = answered a ping, ? = answered a question, = copied a reaction, ! = someone else was pinged."));
     else $$(".empty", ul).forEach(e => e.remove());
   } catch { /* status poll reports connectivity */ }
 }
+$("#older-activity").addEventListener("click", async e => {
+  const btn = e.currentTarget, ul = $("#activity"), last = ul.lastElementChild?.dataset.id, forBot = botId, forScope = scope;
+  if (!last) return;
+  btn.disabled = true;
+  try {
+    const items = await api("GET", scoped(`/api/activity?before=${last}`));
+    if (forBot !== botId || forScope !== scope || ul.lastElementChild?.dataset.id !== last) return;
+    olderShown = true;
+    ul.append(...items.reverse().map(activityRow));
+    btn.hidden = items.length < ACTIVITY_PAGE;
+  } catch (err) { fail(err); }
+  finally { btn.disabled = false; }
+});
 $("#clear-activity").addEventListener("click", async () => {
+  if (!confirm("Clear this bot's whole activity log, for every server? Its stats stay.")) return;
   try { await api("DELETE", "/api/activity"); lastActivityId = 0; $("#activity").replaceChildren(); pollActivity(); }
   catch (e) { fail(e); }
+});
+
+// ---------- stats ----------
+const KIND_LABELS = { text: ["text", "texts"], image: ["image", "images"], reaction: ["reaction", "reactions"], ai: ["AI reply", "AI replies"],
+  answer: ["question answered", "questions answered"], watch: ["watched ping", "watched pings"], mirror: ["copied reaction", "copied reactions"],
+  voice: ["sound", "sounds"], rss: ["feed post", "feed posts"] };
+let statsDays = +(localStorage.getItem("larpbot.stats") ?? 7);
+let statsShown = ""; // the last answer drawn, so polls don't redraw the same numbers
+async function loadStats() {
+  const forBot = botId, forScope = scope, days = statsDays;
+  for (const b of $$("#stats-period button")) {
+    const on = +b.dataset.days === days;
+    b.classList.toggle("active", on); b.setAttribute("aria-pressed", on);
+  }
+  try {
+    const st = await api("GET", scoped(`/api/stats?days=${days}`));
+    if (forBot !== botId || forScope !== scope || days !== statsDays) return;
+    const key = JSON.stringify([forBot, forScope, st]);
+    if (key !== statsShown) { statsShown = key; renderStats(st); }
+  } catch { /* status poll reports connectivity */ }
+}
+function renderStats(st) {
+  const figure = (n, label) => h("div", {}, h("span", { class: "num-big" }, n.toLocaleString()), h("span", { class: "t-label" }, label));
+  $("#stats-totals").replaceChildren(...(st.total ? [figure(st.total, "in total"),
+    ...Object.entries(st.kinds).map(([k, n]) => figure(n, (KIND_LABELS[k] || [k, k])[n === 1 ? 0 : 1]))] : []));
+  // Each ranking is a list of bars, scaled to its own first row.
+  const ranking = (title, rows, name) => rows.length ? h("section", {}, h("h3", { class: "caps" }, title),
+    h("ol", { class: "bars" }, rows.map(r => {
+      const el = h("li", {}, h("div", { class: "bar-row" }, h("span", { class: "bar-name" }, name(r)), h("span", { class: "bar-n" }, r.count.toLocaleString())),
+        h("div", { class: "bar", "aria-hidden": "true" }));
+      el.lastChild.style.width = 100 * r.count / rows[0].count + "%";
+      return el;
+    }))) : null;
+  const image = r => {
+    // Uploads are counted by ID, because restoring a backup gives their files new names.
+    const upload = r.key.startsWith("upload:"), item = upload && settings?.images.find(i => `upload:${i.id}` === r.key);
+    if (upload && !item) return r.label; // deleted since
+    const src = upload ? `/uploads/${botId}/${encodeURIComponent(item.value)}` : r.key;
+    const img = h("img", { src, alt: "", loading: "lazy", referrerpolicy: "no-referrer" });
+    img.addEventListener("error", () => img.remove());
+    return [img, r.label || r.key];
+  };
+  const blocks = [
+    ranking("most used replies", st.replies, r => r.label),
+    ranking("busiest channels", st.channels, r => (scope || !r.guild ? "" : `${r.guild} › `) + r.channel),
+    ranking("images", st.images, image),
+    ranking("reactions", st.reactions, r => emojiNode(r.key)),
+    ranking("sounds", st.sounds, r => r.label || r.key),
+  ].filter(Boolean);
+  $("#stats").replaceChildren(...(blocks.length || st.total ? blocks : [h("div", { class: "empty" }, "Nothing counted in this period yet.")]));
+}
+for (const b of $$("#stats-period button")) b.addEventListener("click", () => {
+  statsDays = +b.dataset.days; localStorage.setItem("larpbot.stats", statsDays); loadStats();
+});
+$("#reset-stats").addEventListener("click", async () => {
+  if (!confirm("Reset this bot's stats to zero, for every server and period? This can't be undone. The activity log stays.")) return;
+  try { await api("DELETE", "/api/stats"); toast("Stats reset"); loadStats(); } catch (e) { fail(e); }
 });
 
 // ---------- boot ----------

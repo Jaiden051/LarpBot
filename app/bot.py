@@ -222,16 +222,16 @@ class LarpBot(discord.Client):
         uid = message.author.id
         if not self.direct_cooldown_ok(s, uid):
             return
-        answer = pick_answer(item, s)
-        if answer is None:
+        template = pick_answer(item, s)
+        if template is None:
             return
-        answer, pings = fill(answer, s, message.channel, message.author)
+        answer, pings = fill(template, s, message.channel, message.author)
         loc = where(message.channel)
         try:
             await message.reply(answer, mention_author=False, allowed_mentions=pings)
             self._last_mention[uid] = time.monotonic()
             self.activity_log.add("answer", f'Answered "{item["question"][:60]}" with "{answer[:80]}"',
-                                  **loc, source="qa")
+                                  **loc, source="qa", uses=[("reply", template, template)])
         except discord.HTTPException as exc:
             self.activity_log.add("answer", f"Failed to answer: {exc}", ok=False,
                                   **loc, source="qa")
@@ -259,16 +259,16 @@ class LarpBot(discord.Client):
         uid = message.author.id
         if not self.direct_cooldown_ok(s, uid):
             return
-        answer = pick_answer(item, s)
-        if answer is None:
+        template = pick_answer(item, s)
+        if template is None:
             return
-        answer, pings = fill(answer, s, message.channel, message.author, target)
+        answer, pings = fill(template, s, message.channel, message.author, target)
         loc = where(message.channel)
         try:
             await message.reply(answer, mention_author=False, allowed_mentions=pings)
             self._last_mention[uid] = time.monotonic()
             self.activity_log.add("watch", f'{target.display_name} was pinged: "{answer[:80]}"',
-                                  **loc, source="watch")
+                                  **loc, source="watch", uses=[("reply", template, template)])
         except discord.HTTPException as exc:
             self.activity_log.add("watch", f"Failed to reply to ping of {target.display_name}: {exc}",
                                   ok=False, **loc, source="watch")
@@ -387,7 +387,7 @@ class LarpBot(discord.Client):
                 await message.remove_reaction(payload.emoji, discord.Object(id=self.user.id))
             verb = "Copied" if add else "Removed"
             self.activity_log.add("mirror", f"{verb} {payload.emoji} after {who}",
-                                  **loc, source="mirror")
+                                  **loc, source="mirror", uses=[] if add else None)
         except discord.HTTPException as exc:
             self.activity_log.add("mirror", f"Couldn't mirror {payload.emoji} from {who}: {exc}", ok=False,
                                   **loc, source="mirror")
@@ -399,7 +399,7 @@ class LarpBot(discord.Client):
         try:
             await message.add_reaction(discord.PartialEmoji.from_str(item["emoji"].strip()))
             self.activity_log.add("reaction", f"Reacted {item['emoji']} to {message.author.display_name}",
-                              **loc, source=source)
+                              **loc, source=source, uses=[("reaction", item["emoji"].strip(), "")])
             return True
         except discord.HTTPException as exc:
             self.activity_log.add("reaction", f"Failed to react {item['emoji']}: {exc}", ok=False,
@@ -414,6 +414,7 @@ class LarpBot(discord.Client):
         pings = discord.AllowedMentions.none()
         file = None
         summary: list[str] = []
+        uses: list[tuple[str, str, str]] = []
         kind = "image" if image else "text"
 
         if text and ai_body:
@@ -421,19 +422,23 @@ class LarpBot(discord.Client):
             parts.append(ai_body)
             summary.append(f'"{ai_body[:80]}"')
         elif text and s["texts"]:
-            body, pings = fill(pick_weighted(s["texts"])["text"], s, channel, trigger.author if trigger else None)
+            template = pick_weighted(s["texts"])["text"]
+            body, pings = fill(template, s, channel, trigger.author if trigger else None)
             parts.append(body)
+            uses.append(("reply", template, template))
             summary.append(f'"{body[:80]}"')
         if image and s["images"]:
             item = pick_weighted(s["images"])
             if item["kind"] == "url":
                 parts.append(item["value"])
+                uses.append(("image", item["value"], ""))
                 summary.append(item["value"][:80])
             else:
                 path = self.store.uploads_dir / item["value"]
                 if path.is_file():
                     file = discord.File(path, filename=item.get("name") or item["value"])
                     summary.append(f"upload {item.get('name') or item['value']}")
+                    uses.append(("image", f"upload:{item['id']}", item.get("name") or item["value"]))
                 else:
                     summary.append(f"missing upload {item['value']}")
 
@@ -450,7 +455,7 @@ class LarpBot(discord.Client):
                 await trigger.reply(mention_author=False, **kwargs)
             else:
                 await channel.send(**kwargs)
-            self.activity_log.add(kind, "Sent " + " + ".join(summary), **loc, source=source)
+            self.activity_log.add(kind, "Sent " + " + ".join(summary), **loc, source=source, uses=uses)
             return True
         except discord.HTTPException as exc:
             self.activity_log.add(kind, f"Failed to send: {exc}", ok=False, **loc, source=source)

@@ -187,6 +187,6 @@ class FeedRelay:
                                          **loc, source="rss")
             return False
         self.client.activity_log.add("rss", f"Posted from {title[:60]}: {content.splitlines()[0][:80]}",
-                                     **loc, source="rss")
+                                     **loc, source="rss", uses=[])
         return True
 

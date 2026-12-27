@@ -265,7 +265,8 @@ class VoiceAutopilot:
         except (discord.HTTPException, discord.ClientException, RuntimeError, OSError) as exc:
             self.activity.add("voice", f"Couldn't play {name}: {exc}", ok=False, **loc, source=source)
             return False
-        self.activity.add("voice", f"{what} in 🔊{vc.channel.name}", **loc, source=source)
+        self.activity.add("voice", f"{what} in 🔊{vc.channel.name}", **loc, source=source,
+                          uses=[("sound", key, name)])
         return True
 
     # -- dashboard helpers ---------------------------------------------------
