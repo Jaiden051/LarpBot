@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Literal
 
 import discord
-from fastapi import APIRouter, Depends, FastAPI, File, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -606,13 +606,24 @@ def create_app(manager: BotManager) -> FastAPI:
         return {"deleted": item_id}
 
     @r.get("/activity")
-    async def get_activity(after: int = 0, rt: BotRuntime = Depends(runtime)):
-        return rt.activity.list(after)
+    async def get_activity(after: int = 0, before: int | None = None, guild: str | None = None,
+                           rt: BotRuntime = Depends(runtime)):
+        return rt.activity.list(after, before, scope_id(guild))
 
     @r.delete("/activity")
     async def clear_activity(rt: BotRuntime = Depends(runtime)):
         rt.activity.clear()
         return {"cleared": True}
+
+    @r.get("/stats")
+    async def get_stats(days: int = Query(0, ge=0, le=3650), guild: str | None = None,
+                        rt: BotRuntime = Depends(runtime)):
+        return rt.activity.stats(days, scope_id(guild))
+
+    @r.delete("/stats")
+    async def reset_stats(rt: BotRuntime = Depends(runtime)):
+        rt.activity.reset_stats()
+        return {"reset": True}
 
     @r.post("/trigger")
     async def trigger(body: TriggerRequest, rt: BotRuntime = Depends(runtime)):

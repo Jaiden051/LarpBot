@@ -362,9 +362,22 @@
     </div>
   </section>
 
+  <section class="panel stats-panel">
+    <h2>stats <button id="reset-stats" class="btn small">reset</button></h2>
+    <nav class="subpivot" id="stats-period" aria-label="Period">
+      <button data-days="1">24 hours</button>
+      <button data-days="7">7 days</button>
+      <button data-days="30">30 days</button>
+      <button data-days="0">all time</button>
+    </nav>
+    <div id="stats-totals" class="stats-totals"></div>
+    <div id="stats" class="stats-grid"></div>
+  </section>
+
   <section class="panel activity-panel">
     <h2>activity <button id="clear-activity" class="btn small">clear</button></h2>
     <ul id="activity" class="activity"></ul>
+    <button id="older-activity" class="btn small" hidden>show older</button>
   </section>
 </main>
 

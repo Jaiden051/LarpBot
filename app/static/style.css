@@ -226,13 +226,31 @@ details summary { cursor: pointer; color: var(--muted); font-size: 14px; margin-
 
 /* ---------- activity ---------- */
 .activity { list-style: none; margin: 0; padding: 0; max-height: 420px; overflow: auto; font-size: 14px; }
-.activity li { padding: 10px 0; border-bottom: 1px solid var(--line); display: grid; grid-template-columns: 74px 64px minmax(0, 1fr); gap: 10px; align-items: baseline; }
+.activity li { padding: 10px 0; border-bottom: 1px solid var(--line); display: grid; grid-template-columns: 116px 64px minmax(0, 1fr); gap: 10px; align-items: baseline; }
 .activity li.empty { display: block; border: 0; }
 .activity .time { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 13px; }
 .activity .kind { font-weight: 700; text-transform: uppercase; font-size: 11px; letter-spacing: .06em; }
 .activity .what { overflow-wrap: anywhere; }
 .activity .fail .kind, .activity .fail .what { color: #ff6b5b; }
 .activity .where { color: var(--muted); font-size: 13px; }
+
+#older-activity { margin-top: 12px; }
+
+/* ---------- stats ---------- */
+.stats-totals { display: flex; flex-wrap: wrap; gap: 14px 34px; margin-bottom: 26px; }
+.stats-totals:empty { display: none; }
+.stats-totals > div { display: flex; flex-direction: column; }
+.stats-totals .t-label { color: var(--muted); }
+.num-big { font-size: 34px; font-weight: 300; line-height: 1.15; }
+.stats-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: 30px 48px; }
+.stats-grid > section { min-width: 0; }
+.stats-grid h3 { margin: 0 0 10px; }
+.bars { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.bar-row { display: flex; justify-content: space-between; align-items: center; gap: 14px; }
+.bar-name { min-width: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.bar-name img { width: 26px; height: 26px; object-fit: cover; vertical-align: middle; margin-right: 8px; }
+.bar-n { font-variant-numeric: tabular-nums; font-weight: 600; }
+.bar { height: 6px; min-width: 2px; margin-top: 5px; background: var(--accent); }
 
 /* ---------- dialogs + toast ---------- */
 .dlg { border: 0; border-radius: 0; background: var(--accent); color: #fff; width: 100%; max-width: 100%; margin: auto 0; padding: 28px max(var(--pad), calc((100vw - 640px) / 2)); }
@@ -267,7 +285,7 @@ details summary { cursor: pointer; color: var(--muted); font-size: 14px; margin-
   .avatar { width: 44px; height: 44px; }
   .page { gap: 36px; padding-top: 14px; }
   .addbar .btn { padding: 0 14px; }
-  .activity li { grid-template-columns: 64px minmax(0, 1fr); }
+  .activity li { grid-template-columns: 116px minmax(0, 1fr); }
   .activity .kind { grid-column: 2; grid-row: 1; }
   .activity li > span:last-child { grid-column: 1 / -1; }
 }
@@ -321,7 +339,7 @@ html[data-bg=black] { --bg: #000; --surface: #141414; --surface-2: #1f1f1f; --su
   from { opacity: 0; transform: perspective(1400px) translateX(70px) rotateY(-10deg); }
   to   { opacity: 1; transform: none; }
 }
-.page.enter .hub > .panel, .page.enter > .lists, .page.enter > .activity-panel {
+.page.enter .hub > .panel, .page.enter > .lists, .page.enter > .stats-panel, .page.enter > .activity-panel {
   transform-origin: left center; animation: page-in .6s var(--ease-out) var(--d, 0ms) both;
 }
 .pane.enter { animation: page-in .45s var(--ease-out) both; }

@@ -16,8 +16,9 @@ A self-hosted Discord bot manager. Run any number of bots from one Docker contai
 - **Voice channels.** Joins a voice channel when people are in it, plays a random sound every so often (sounds you upload, the server's soundboard, or Discord's built-in sounds), and leaves when they go.
 - **RSS relay.** Posts new entries from RSS or Atom feeds (blogs, news, YouTube channels, subreddits) into a channel.
 - **Multi-server.** When a bot is in several servers, pick one at the top of the dashboard to give it its own settings; everything else follows the bot-wide defaults.
+- **Stats.** The most used replies, images, reactions and sounds, and the busiest channels, over the last 24 hours, 7 days, 30 days or all time.
 - **Safeguards.** A master on/off switch per bot, a channel allowlist and blocklist, an option to ignore other bots, and bot messages can't ping anyone unless you allow it (never @everyone or roles).
-- **Dashboard.** A Metro-style tile dashboard that works on desktops, tablets and phones, with built-in test buttons, a live activity log, drag-and-drop image uploads, a server emoji picker and a one-click invite link. Tiles and pages animate in the Windows 8 / Windows Phone style; a **Reduce motion** switch at the bottom of the page turns that off (it defaults to your device's setting). Pick one of six accent colors (cobalt, magenta, emerald, orange, violet or red) and switch on a **pure black background** for OLED screens; the dashboard remembers your choices.
+- **Dashboard.** A Metro-style tile dashboard that works on desktops, tablets and phones, with built-in test buttons, an activity log that survives restarts, drag-and-drop image uploads, a server emoji picker and a one-click invite link. Tiles and pages animate in the Windows 8 / Windows Phone style; a **Reduce motion** switch at the bottom of the page turns that off (it defaults to your device's setting). Pick one of six accent colors (cobalt, magenta, emerald, orange, violet or red) and switch on a **pure black background** for OLED screens; the dashboard remembers your choices.
 - **Everything persists** in one `data` folder.
 
 Built with Python 3.12, [discord.py](https://github.com/Rapptz/discord.py) (with its voice extras and FFmpeg), [feedparser](https://github.com/kurtmckee/feedparser) and [FastAPI](https://fastapi.tiangolo.com/). The dashboard is plain HTML/CSS/JS with no build step.
@@ -59,12 +60,12 @@ larpbot/
 │   ├── feeds.py         # RSS / Atom relay
 │   ├── web.py           # FastAPI: /api/bots and /api/bots/<id>/... endpoints
 │   ├── store.py         # per-bot settings.json (atomic writes)
-│   ├── activity.py      # per-bot recent-activity log
+│   ├── activity.py      # per-bot activity log and stats (SQLite)
 │   ├── config.py        # environment variables
 │   └── static/          # dashboard UI
 ├── data/                # created on first run (the Docker volume)
 │   ├── larpbot.json     # bot list: names and TOKENS, plus the AI service and its API KEYS
-│   ├── bots/<id>/       # each bot's settings.json, feeds_state.json, ai_usage.json and uploads/
+│   ├── bots/<id>/       # each bot's settings.json, activity.db, feeds_state.json, ai_usage.json and uploads/
 │   └── deleted/         # deleted bots are moved here, not erased
 ├── docs/               # screenshots for this README
 ├── Dockerfile, docker-entrypoint.sh, docker-compose.yml
@@ -165,7 +166,8 @@ Some sources that offer feeds: YouTube (`https://www.youtube.com/feeds/videos.xm
 - **Images & GIFs**: add direct links (Tenor/Giphy page links and direct `.gif` links both embed in Discord), or drag in PNG, JPG, GIF or WEBP files up to 10 MB.
 - **Reactions**: standard emoji like `😂`, or custom emoji as `<:name:id>` (`<a:name:id>` for animated). When the bot is online, “Server emojis” lists your server's custom emoji; click one to add it.
 - **Test now**: pick a channel from the dropdown (grouped by server, or just the picked server's channels) and force a text, image, both, or a reaction to the latest message, ignoring probabilities and cooldowns.
-- **Activity**: the last 200 things the bot did, including failures such as missing permissions. Entries marked `*` came from the dashboard, `@` answered a ping, `?` answered a question, `=` copied a reaction, and `!` replied to a watched ping. This log is kept in memory and resets on restart.
+- **Stats**: how much the bot did in the period you pick, its most used replies (text responses and the answers to questions and watched pings), images, reactions and sounds, and the busiest channels, meaning where the bot did the most. Pick a server at the top to see only that server. Replies are counted as you wrote them, so `{user}` stays `{user}`, and editing a reply starts a new count. AI replies are different every time, so they only count towards the totals. Things you trigger from the dashboard count; failures don't. **reset** sets everything back to zero.
+- **Activity**: what the bot did, including failures such as missing permissions. Entries marked `*` came from the dashboard, `@` answered a ping, `?` answered a question, `=` copied a reaction, and `!` replied to a watched ping. The newest 200 are shown, and **show older** loads more. The last 10,000 are kept per bot, in `activity.db` in the bot's folder, and survive restarts. **clear** empties the log but keeps the stats. The log includes display names and the start of the bot's own messages.
 
 ## Where tokens are stored
 
