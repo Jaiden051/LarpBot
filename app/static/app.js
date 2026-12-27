@@ -26,7 +26,7 @@ function h(tag, attrs = {}, ...children) {
 }
 
 // Per-bot paths like "/api/texts" are sent to "/api/bots/<current bot>/texts".
-const GLOBAL_API = /^\/api\/(bots|meta|health)(\/|$|\?)/;
+const GLOBAL_API = /^\/api\/(bots|meta|health|ai)(\/|$|\?)/;
 async function api(method, path, body) {
   if (path.startsWith("/api/") && !GLOBAL_API.test(path)) path = `/api/bots/${botId}` + path.slice(4);
   const opts = { method, headers: {} };
@@ -162,7 +162,13 @@ document.addEventListener("pointerout", e => { if (pressedEl && e.target === pre
 
 // ---------- settings ----------
 async function patch(changes, quiet = false) {
-  try { settings = await api("PATCH", scoped("/api/settings"), changes); renderTiles(); renderScope(); if (!quiet) toast("Saved"); }
+  const forBot = botId, forScope = scope;
+  try {
+    const saved = await api("PATCH", scoped("/api/settings"), changes);
+    if (!quiet) toast("Saved");
+    if (forBot !== botId || forScope !== scope) return; // another bot or server was picked while this saved
+    settings = saved; renderTiles(); renderScope();
+  }
   catch (e) { fail(e); renderSettings(); }
 }
 
@@ -210,14 +216,14 @@ function renderSettings() {
   $("#voice_allowed_channels").value = settings.voice_allowed_channels.join("\n");
   $("#voice_blocked_channels").value = settings.voice_blocked_channels.join("\n");
   renderTexts(); renderImages(); renderReactions(); renderQA(); renderWatches(); renderSounds(); renderFeeds();
-  renderTiles(); renderScope();
+  renderTiles(); renderScope(); renderAI();
 }
 
 // In a server's scope, mark the settings it overrides and lock the ones that only exist bot-wide.
 function renderCustom() {
   const custom = new Set(settings.overridden || []);
   for (const el of $$(".setting")) {
-    const row = el.closest(".slider-row, .field-row, .check, .tile") || el;
+    const row = el.closest(".slider-row, .field-row, .check, .tile, .stack") || el;
     if (!row.classList.contains("tile")) {
       row.classList.toggle("custom", custom.has(el.dataset.key));
       row.title = custom.has(el.dataset.key) ? "Customized for this server" : "";
@@ -240,7 +246,7 @@ for (const el of $$(".setting")) {
     });
     continue;
   }
-  if (el.tagName === "SELECT") { el.addEventListener("change", () => patch({ [key]: el.value })); continue; }
+  if (el.tagName === "SELECT" || el.tagName === "TEXTAREA") { el.addEventListener("change", () => patch({ [key]: el.value })); continue; }
   el.addEventListener("input", () => {
     $$(`.setting[data-key="${key}"]`).forEach(o => { if (o !== el) o.value = el.value; });
     $$(`[data-show="${key}"]`).forEach(o => (o.textContent = el.value === "" ? "–" : String(+el.value)));
@@ -547,6 +553,7 @@ function renderBots() {
   const msg = b.status === "no_token" ? "This bot has no token yet. Use “Name & token…” to add one." : b.error;
   banner.hidden = !msg; banner.textContent = msg || "";
   $("#bot-name").textContent = b.name;
+  $("#ai-used").textContent = `· ${b.ai_used ?? 0} used today`;
   $("#bot-token").textContent = b.has_token ? `token ${b.token_hint}` : "";
   $("#bot-user").textContent = b.user || "not connected";
   const running = ["online", "connecting", "reconnecting"].includes(b.status);
@@ -580,6 +587,7 @@ async function selectBot(id) {
   $("#trigger-channel").replaceChildren(h("option", { value: "" }, "Start the bot to pick a channel…"));
   for (const f of ["#qa-form", "#watch-form", "#text-form", "#image-form", "#reaction-form", "#feed-form"]) $(f).reset();
   $("#feed-submit").textContent = "Add feed"; $("#feed-cancel").hidden = true;
+  $("#ai-try").reset(); $("#ai-try-reply").hidden = true;
   syncUseTexts("qa"); syncUseTexts("watch");
   $("#qa-submit").textContent = "Add question"; $("#qa-cancel").hidden = true;
   $("#watch-submit").textContent = "Add person"; $("#watch-cancel").hidden = true;
@@ -820,6 +828,63 @@ function renderSoundboard() {
 $("#sb-all-on").addEventListener("click", () => setMuted(soundboard.map(x => x.key), false));
 $("#sb-all-off").addEventListener("click", () => setMuted(soundboard.map(x => x.key), true));
 
+// ---------- ai replies ----------
+let ai = null; // the AI service every bot shares; the API only ever sends the end of a saved key
+const aiProvider = id => ai.providers.find(p => p.id === id);
+async function loadAI() { try { ai = await api("GET", "/api/ai"); renderAI(); } catch (e) { fail(e); } }
+function renderAI() {
+  if (!ai) return;
+  const p = aiProvider(ai.provider);
+  $("#ai-service").textContent = p ? [p.name, p.model, p.key_hint && `key ${p.key_hint}`].filter(Boolean).join(" · ") : "none yet";
+  $("#ai-setup").textContent = p ? "change" : "set up";
+  $("#ai-problem").hidden = !(ai.problem && settings?.ai_enabled);
+  $("#ai-problem").textContent = `${ai.problem} The bot uses its normal responses until then.`;
+}
+function aiResult(msg, bad = false) {
+  const el = $("#ai-result"); el.hidden = !msg; el.textContent = msg || ""; el.className = bad ? "bad" : "";
+}
+function fillAIForm() {
+  const p = aiProvider($("#ai-provider").value);
+  $("#ai-url-row").hidden = !p.editable; $("#ai-url").value = p.url;
+  $("#ai-key").value = ""; $("#ai-forget").checked = false; $("#ai-forget-row").hidden = !p.key_hint;
+  $("#ai-key").placeholder = p.key_hint ? `Saved (${p.key_hint}). Leave empty to keep it` : p.key_optional ? "Only if your server needs one" : "Paste your API key";
+  $("#ai-key-link").hidden = !p.key_url; if (p.key_url) $("#ai-key-link").href = p.key_url;
+  $("#ai-model").value = p.model; $("#ai-model").placeholder = p.id === "ollama" ? "A model you've pulled, as shown by: ollama list" : "Model name";
+  $("#ai-models").replaceChildren(); aiResult("");
+}
+$("#ai-provider").addEventListener("change", fillAIForm);
+$("#ai-setup").addEventListener("click", async () => {
+  await loadAI(); if (!ai) return;
+  $("#ai-provider").replaceChildren(...ai.providers.map(p => h("option", { value: p.id }, p.name)));
+  $("#ai-provider").value = ai.provider || ai.providers[0].id;
+  fillAIForm(); $("#ai-dialog").showModal();
+});
+$("#ai-form").addEventListener("submit", async e => {
+  e.preventDefault(); // stay open to show how the test went
+  const btn = $("#ai-save"), provider = $("#ai-provider").value;
+  btn.disabled = $("#ai-provider").disabled = true;
+  try {
+    ai = await api("PUT", "/api/ai", { provider, url: $("#ai-url").value, key: $("#ai-key").value,
+      model: $("#ai-model").value, forget_key: $("#ai-forget").checked });
+    fillAIForm(); renderAI(); aiResult("Saved. Testing…");
+    const models = await api("GET", "/api/ai/models").catch(() => []); // only for suggestions
+    $("#ai-models").replaceChildren(...models.map(m => h("option", { value: m })));
+    if (!$("#ai-model").value && models.length) return aiResult(`Connected. Now pick a model: ${models.slice(0, 8).join(", ")}${models.length > 8 ? "…" : ""}`);
+    await api("POST", "/api/ai/test");
+    aiResult(`It works. ${aiProvider(provider).name} answered with ${$("#ai-model").value}.`);
+  } catch (err) { aiResult(err.message, true); }
+  finally { btn.disabled = $("#ai-provider").disabled = false; }
+});
+$("#ai-try").addEventListener("submit", async e => {
+  e.preventDefault();
+  const out = $("#ai-try-reply"), btn = $("#ai-try button"), forBot = botId;
+  const show = (text, bad) => { if (forBot !== botId) return; out.hidden = false; out.textContent = text; out.classList.toggle("bad", bad); };
+  btn.disabled = true; show("Thinking…", false);
+  try { show((await api("POST", scoped("/api/ai-reply"), { message: $("#ai-try-input").value })).reply, false); pollBots(); }
+  catch (err) { show(err.message, true); }
+  finally { btn.disabled = false; }
+});
+
 // ---------- rss feeds ----------
 let editingFeed = null;
 const chanName = id => { const c = channels.find(x => x.id === id); return c ? chanLabel(c) : `#${id}`; };
@@ -915,7 +980,7 @@ async function pollActivity() {
       const where = [a.guild, a.channel].filter(Boolean).join(" › ");
       ul.prepend(h("li", { class: a.ok ? "" : "fail" },
         h("span", { class: "time" }, fmtTime(a.ts)),
-        h("span", { class: "kind" }, a.kind + ({ manual: "*", mention: "@", qa: "?", mirror: "=", watch: "!", voice: "", rss: "" }[a.source] || "")),
+        h("span", { class: "kind" }, a.kind + ({ manual: "*", mention: "@", qa: "?", mirror: "=", watch: "!", voice: "", rss: "", ai: "" }[a.source] || "")),
         h("span", {}, h("span", { class: "what" }, a.detail), where ? h("div", { class: "where" }, where) : null)));
     }
     while (ul.children.length > 200) ul.lastChild.remove();
@@ -930,6 +995,7 @@ $("#clear-activity").addEventListener("click", async () => {
 
 // ---------- boot ----------
 (async () => {
+  loadAI();
   try { const m = await api("GET", "/api/meta"); $("#pw-banner").hidden = m.password_set; } catch {}
   await pollBots();
   if (botId && current() && !settings) await selectBot(botId); // pollBots may already have picked one

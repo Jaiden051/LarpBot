@@ -150,6 +150,33 @@
         <span class="numwrap"><input id="direct_cooldown" type="number" min="0" max="86400" data-key="direct_cooldown" class="setting num"><span>sec</span></span></div>
     </section>
 
+    <section class="panel" id="ai-panel">
+      <h2>ai replies</h2>
+      <p class="hint">Lets an AI write replies in this bot's own personality. Saved questions keep their set answers, and the normal responses step in if the AI can't answer. AI replies never ping anyone.</p>
+      <label class="check"><input type="checkbox" data-key="ai_enabled" class="setting"> Use AI replies</label>
+      <div class="field-row ai-service"><span><span class="caps">ai service</span> <span id="ai-service">…</span></span>
+        <button id="ai-setup" class="btn small">set up</button></div>
+      <p class="feed-meta bad" id="ai-problem" hidden></p>
+      <label class="stack" for="ai_personality"><span class="caps">personality</span>
+        <textarea id="ai_personality" rows="5" maxlength="4000" data-key="ai_personality" class="setting" placeholder="Who is this bot and how does it talk? e.g. A grumpy pirate who types in lowercase, loves bad puns and complains about the weather."></textarea></label>
+      <label class="check"><input type="checkbox" data-key="ai_use_texts" class="setting"> Use my text responses as style examples</label>
+      <label class="check"><input type="checkbox" data-key="ai_mentions" class="setting"> Answer with AI when the bot is pinged</label>
+      <div class="slider-row"><label for="ai_random_share">random text replies written by AI</label>
+        <input id="ai_random_share" type="range" min="0" max="100" step="1" data-key="ai_random_share" class="setting">
+        <span class="numwrap"><input type="number" min="0" max="100" step="1" data-key="ai_random_share" class="setting num" aria-label="Percent of random text replies written by AI"><span>%</span></span></div>
+      <div class="field-row"><label for="ai_context">earlier messages it reads</label>
+        <span class="numwrap"><input id="ai_context" type="number" min="0" max="50" data-key="ai_context" class="setting num"></span></div>
+      <div class="field-row"><label for="ai_max_chars">longest reply</label>
+        <span class="numwrap"><input id="ai_max_chars" type="number" min="50" max="1900" data-key="ai_max_chars" class="setting num"><span>chars</span></span></div>
+      <div class="field-row"><label for="ai_daily_limit">daily limit <span class="dim" id="ai-used"></span></label>
+        <span class="numwrap"><input id="ai_daily_limit" type="number" min="0" max="100000" data-key="ai_daily_limit" class="setting num bot-wide"></span></div>
+      <form id="ai-try" class="addbar">
+        <input id="ai-try-input" maxlength="2000" placeholder="say something to try it…" aria-label="Message to try the personality with" required>
+        <button class="btn primary">try</button>
+      </form>
+      <p id="ai-try-reply" class="ai-reply" aria-live="polite" hidden></p>
+    </section>
+
     <section class="panel">
       <h2>voice</h2>
       <p class="hint">Joins the busiest voice channel when people are in it, plays a random sound every so often, and leaves when they go. The bot needs the Connect, Speak and Use Soundboard permissions.</p>
@@ -393,6 +420,25 @@
     <div class="row end">
       <button type="button" class="btn" data-close>Cancel</button>
       <button class="btn primary" value="ok">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="ai-dialog" class="dlg">
+  <form id="ai-form" method="dialog">
+    <h2>AI service</h2>
+    <p class="hint">Shared by all your bots. Recent messages from the channels where AI replies are used get sent to the service you pick.</p>
+    <label>Service<select id="ai-provider"></select></label>
+    <label id="ai-url-row">Address<input id="ai-url" maxlength="500" spellcheck="false" placeholder="https://example.com/v1"></label>
+    <label id="ai-key-row"><span>API key <a id="ai-key-link" target="_blank" rel="noopener noreferrer">get one</a></span>
+      <input id="ai-key" type="password" autocomplete="off" spellcheck="false" maxlength="500"></label>
+    <label class="check" id="ai-forget-row"><input type="checkbox" id="ai-forget"> Remove the saved key</label>
+    <label>Model<input id="ai-model" maxlength="200" list="ai-models" spellcheck="false" autocomplete="off"></label>
+    <datalist id="ai-models"></datalist>
+    <p id="ai-result" aria-live="polite" hidden></p>
+    <div class="row end">
+      <button type="button" class="btn" data-close>Close</button>
+      <button id="ai-save" class="btn primary" value="ok">Save &amp; test</button>
     </div>
   </form>
 </dialog>

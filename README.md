@@ -8,6 +8,7 @@ A self-hosted Discord bot manager. Run any number of bots from one Docker contai
 - **Random replies, images and reactions** with separate probabilities for each, plus global and per-channel cooldowns.
 - **Rare responses.** Give each text or image a rarity, so some come up often and others almost never.
 - **Real pings (optional).** Let a bot tag whoever it's replying to, or a set person. Off by default.
+- **AI replies (optional).** Give each bot a personality and let an AI write its replies, using your own API key (OpenAI, Google Gemini, Anthropic Claude, Groq, OpenRouter or any OpenAI-compatible service) or a local model through Ollama. Off by default.
 - **Ping replies.** The bot always answers when it's @mentioned.
 - **Questions & answers.** Set trigger phrases with one or more canned answers.
 - **Watched pings.** Reply when specific people are @mentioned, but not when they're just replied to.
@@ -33,6 +34,10 @@ The screenshots use made-up bots and data.
 
 ![The sounds tab with uploaded sounds, the server's soundboard and Discord's built-in sounds](docs/sounds.png)
 
+**AI replies**: a personality, how often the AI is used, and a box to try it out
+
+<img src="docs/ai.png" alt="The AI replies panel with a pirate personality and a test reply" width="416">
+
 **On a phone** (emerald accent, and orange on pure black with a server picked)
 
 <p>
@@ -49,6 +54,7 @@ larpbot/
 │   ├── main.py          # entrypoint: dashboard + every bot in one asyncio loop
 │   ├── manager.py       # starts/stops bots, keeps the bot list and tokens
 │   ├── bot.py           # one Discord client: replies, images, reactions, pings, Q&A, mirroring
+│   ├── ai.py            # AI replies: service connection, prompt, daily limit
 │   ├── voice.py         # joins busy voice channels and plays sounds
 │   ├── feeds.py         # RSS / Atom relay
 │   ├── web.py           # FastAPI: /api/bots and /api/bots/<id>/... endpoints
@@ -57,8 +63,8 @@ larpbot/
 │   ├── config.py        # environment variables
 │   └── static/          # dashboard UI
 ├── data/                # created on first run (the Docker volume)
-│   ├── larpbot.json     # bot list: names and TOKENS
-│   ├── bots/<id>/       # each bot's settings.json, feeds_state.json and uploads/
+│   ├── larpbot.json     # bot list: names and TOKENS, plus the AI service and its API KEYS
+│   ├── bots/<id>/       # each bot's settings.json, feeds_state.json, ai_usage.json and uploads/
 │   └── deleted/         # deleted bots are moved here, not erased
 ├── docs/               # screenshots for this README
 ├── Dockerfile, docker-entrypoint.sh, docker-compose.yml
@@ -118,6 +124,23 @@ Turn on the **voice** tile (or **Join voice channels when people are in them** i
 
 Voice uses discord.py's voice support (PyNaCl, plus `davey` 0.1.x for Discord's end-to-end encrypted voice; 0.2 makes discord.py 2.7.1 silent) and FFmpeg, all included in the Docker image.
 
+## AI replies
+
+1. In the **ai replies** panel, click **set up**, pick a service, paste your API key and click **Save & test**. This connection is shared by all your bots. The suggested model can be changed; after a successful connection the model box suggests the ones your key can use.
+2. Turn on **Use AI replies** and describe the bot under **personality**. Each bot has its own, and a server can have its own too.
+3. Type something in the box at the bottom and press **try** to see a reply without sending anything to Discord.
+
+- **When it's used**: when someone pings the bot or replies to it with the ping on, and for a share of the random text replies (**random text replies written by AI**; the text reply probability still decides how often the bot speaks). Saved questions keep their set answers, and watched pings keep theirs. AI only answers people, never other bots.
+- **What it sees**: the bot's name and personality, up to 15 of its text responses as style examples (can be turned off), the message it's answering, and the last 10 messages in that channel (**earlier messages it reads**, 0 to 50), with the display names of who wrote them. **All of that is sent to the service you picked**, so let your members know, or use a local model.
+- **Limits**: each bot stops at its **daily limit** (100 by default, resets at midnight UTC), and replies are cut to **longest reply**. The per-user cooldown and normal cooldowns apply too. Hosted services may charge for each reply, so set a spending limit with the service as well.
+- **If the AI fails** or the limit is reached, the bot uses its normal responses and the activity log says why.
+- **Pings**: AI replies never ping anyone, even with “Let this bot ping people” on.
+- Every personality comes with a few fixed rules: stay short, no slurs, harassment or encouraging self-harm, and don't claim to be human when someone sincerely asks.
+
+**Local models with Ollama**: install [Ollama](https://ollama.com), pull a model (`ollama pull <model>`), pick **Ollama (local)** and enter the model's name. The address `http://host.docker.internal:11434/v1` reaches Ollama on the computer running Docker; without Docker, use `http://localhost:11434/v1`. On Linux, or if Ollama is on another computer, it also has to listen on the network (`OLLAMA_HOST=0.0.0.0`).
+
+**Other services**: anything with an OpenAI-style `/chat/completions` endpoint works through **Other (OpenAI-compatible)** with its base address.
+
 ## RSS feeds
 
 In the **rss feeds** tab, paste a feed URL and the channel to post in, and click **Add feed**. The first check only remembers what's already in the feed, so nothing old gets posted; after that, each new entry is posted once, oldest first, up to 5 per check. Feeds are checked every 10 minutes by default (**check each feed every**, at least 5). Each feed can have its own message template using `{title}`, `{link}`, `{author}`, `{summary}` and `{feed}`; the default is the title in bold with the link below. **check now** fetches a feed immediately, **pause** stops one feed, and **Post new feed entries** turns them all off (for the whole bot, or per server). Feed errors, like a 404 or a page that isn't a feed, show under the feed.
@@ -149,7 +172,8 @@ Some sources that offer feeds: YouTube (`https://www.youtube.com/feeds/videos.xm
 Tokens you enter are saved in `data/larpbot.json`, in plain text, inside the folder mounted into the container. The dashboard never shows a saved token again, only its last 4 characters. Because of that:
 
 - **Set `DASHBOARD_PASSWORD`.** Without it, anyone who can open the dashboard can control your bots. A yellow banner reminds you while it's empty.
-- Treat the `data` folder like a password file: don't share it, commit it, or upload it anywhere. If it leaks, reset the tokens in the Developer Portal.
+- AI API keys are saved in the same file and shown the same way. A key is only sent to the service it was entered for, and changing a custom address forgets its key.
+- Treat the `data` folder like a password file: don't share it, commit it, or upload it anywhere. If it leaks, reset the tokens in the Developer Portal and replace your AI API keys.
 
 ## Opening the dashboard on your network
 
@@ -192,6 +216,7 @@ Uploaded sounds need [FFmpeg](https://ffmpeg.org/download.html) on your `PATH` (
 - **Port already in use**: something else is using that port. Change `DASHBOARD_PORT` in `.env` and run `docker compose up -d` again.
 - **Bot is online but never replies**: check its master switch, that the probabilities aren't 0, that the channel isn't blocked or missing from a non-empty allowlist, and the cooldowns. Use **test now**; failures show in the activity log.
 - **The bot won't join voice, or sounds fail**: check the activity log. Usually the bot is missing Connect, Speak or Use Soundboard in that channel (re-open the **invite** link to add them), or the channel is full. Soundboard sounds also need the server to have soundboard sounds, and Discord's built-in sounds need their switch on.
+- **AI replies don't work**: click **change** in the ai replies panel and **Save & test** to see the service's error. The activity log shows why a reply fell back to the normal responses.
 - **A feed shows an error**: open the feed URL in a browser. It should show XML, not a normal web page. Some sites block unknown clients; try the site's other feed link if it has one.
 - **Permission errors on `./data` (Linux)**: run `sudo chown -R 1000:1000 data`.
 

@@ -1,4 +1,4 @@
-"""Runs any number of bots in one process and keeps the bot registry (names + tokens)."""
+"""Runs any number of bots in one process and keeps the bot registry (names + tokens) and AI connection."""
 import asyncio
 import contextvars
 import json
@@ -15,6 +15,7 @@ import discord
 
 from . import config
 from .activity import ActivityLog
+from .ai import AIResponder, AIService
 from .bot import LarpBot
 from .store import Store
 
@@ -29,11 +30,12 @@ def token_hint(token: str) -> str:
 class BotRuntime:
     """One configured bot: its settings store, activity log and (when running) Discord client."""
 
-    def __init__(self, meta: dict, data_dir: Path):
+    def __init__(self, meta: dict, data_dir: Path, ai_service: AIService):
         self.meta = meta
         self.dir = data_dir / "bots" / meta["id"]
         self.store = Store(self.dir)
         self.activity = ActivityLog()
+        self.ai = AIResponder(ai_service, self.dir)
         self.client: LarpBot | None = None
         self.task: asyncio.Task | None = None
         self.error: str | None = None
@@ -69,6 +71,7 @@ class BotRuntime:
             "status": self.status(),
             "error": self.error,
             "enabled": self.store.snapshot()["enabled"],
+            "ai_used": self.ai.used_today(),
             "user": str(user) if user else None,
             "avatar": str(user.display_avatar.url) if user else None,
             "guilds": len(c.guilds) if ready else 0,
@@ -84,7 +87,7 @@ class BotRuntime:
         if not token:
             raise ValueError("This bot has no token yet.")
         self.error = None
-        self.client = LarpBot(self.store, self.activity)
+        self.client = LarpBot(self.store, self.activity, self.ai)
         # Tasks inherit context, so everything this bot (and discord.py inside it) logs gets its name.
         ctx = contextvars.copy_context()
         ctx.run(config.CURRENT_BOT.set, self.meta["name"])
@@ -132,8 +135,10 @@ class BotManager:
         self.registry_path = self.data_dir / "larpbot.json"
         self._lock = threading.RLock()
         self.bots: dict[str, BotRuntime] = {}
-        for meta in self._load()["bots"]:
-            self.bots[meta["id"]] = BotRuntime(meta, self.data_dir)
+        saved = self._load()
+        self.ai = AIService(saved.get("ai"), self.save)
+        for meta in saved["bots"]:
+            self.bots[meta["id"]] = BotRuntime(meta, self.data_dir, self.ai)
 
     # -- registry ----------------------------------------------------------
     def _load(self) -> dict:
@@ -145,11 +150,11 @@ class BotManager:
 
     def save(self) -> None:
         with self._lock:
-            data = {"bots": [rt.meta for rt in self.bots.values()]}
+            data = {"bots": [rt.meta for rt in self.bots.values()], "ai": self.ai.dump()}
             tmp = self.registry_path.with_suffix(".json.tmp")
             tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
             try:
-                os.chmod(tmp, 0o600)  # holds tokens: owner-only
+                os.chmod(tmp, 0o600)  # holds tokens and API keys: owner-only
             except OSError:
                 pass
             os.replace(tmp, self.registry_path)
@@ -178,7 +183,7 @@ class BotManager:
         token = self.check_token(token) if token.strip() else ""
         meta = {"id": f"b-{uuid.uuid4().hex[:8]}", "name": name, "token": token,
                 "autostart": autostart, "created": int(time.time())}
-        rt = BotRuntime(meta, self.data_dir)
+        rt = BotRuntime(meta, self.data_dir, self.ai)
         self.bots[rt.id] = rt
         self.save()
         return rt
@@ -220,3 +225,4 @@ class BotManager:
 
     async def stop_all(self) -> None:
         await asyncio.gather(*(rt.stop() for rt in self.bots.values()), return_exceptions=True)
+        await self.ai.close()

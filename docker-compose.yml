@@ -12,6 +12,9 @@ services:
       # Bound to this computer only. To open the dashboard from other devices on your network,
       # change this to "${DASHBOARD_PORT:-8000}:${DASHBOARD_PORT:-8000}" and set DASHBOARD_PASSWORD.
       - "127.0.0.1:${DASHBOARD_PORT:-8000}:${DASHBOARD_PORT:-8000}"
+    extra_hosts:
+      # Lets bots use an AI model running on this computer (Ollama). Docker Desktop has this built in; Linux needs it.
+      - "host.docker.internal:host-gateway"
     volumes:
       # Bot list (with tokens), each bot's settings and uploads. Survives restarts and rebuilds.
       - ./data:/data
