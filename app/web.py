@@ -1,21 +1,25 @@
 """FastAPI dashboard: bot management, per-bot settings API, and the static single-page UI."""
+import asyncio
 import base64
+import copy
 import re
 import secrets
+import tempfile
 from pathlib import Path
 from typing import Literal
 
 import discord
-from fastapi import APIRouter, Depends, FastAPI, File, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
+from starlette.background import BackgroundTask
 
-from . import config
+from . import backup, config
 from .ai import PROVIDERS
 from .feeds import STATE_FILE, FeedState
 from .manager import BotManager, BotRuntime
-from .store import GUILD_KEYS, new_id
+from .store import DEFAULTS, GUILD_KEYS, LIST_KEYS, new_id
 
 STATIC_DIR = Path(__file__).parent / "static"
 SNOWFLAKE = re.compile(r"^\d{15,22}$")
@@ -234,6 +238,10 @@ class BotCreate(BaseModel):
     start: bool = True
 
 
+class BotClone(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+
+
 class BotUpdate(BaseModel):
     name: str | None = Field(None, max_length=60)
     token: str | None = Field(None, max_length=200)
@@ -257,6 +265,80 @@ class AIServiceUpdate(BaseModel):
 
 class AITry(BaseModel):
     message: str = Field(min_length=1, max_length=2000)
+
+
+class StoredFile(BaseModel):
+    value: str = Field(pattern=r"^[\w-]{1,80}\.\w{1,5}$")
+    name: str = Field("", max_length=255)
+
+
+ITEM_MODELS = {"texts": TextItem, "reactions": ReactionItem, "qa": QAItem, "watches": WatchItem,
+               "sounds": StoredFile, "feeds": FeedItem}
+
+
+def _clean_values(raw, keys, skipped: list[str], where: str = "") -> dict:
+    out = {}
+    for key in keys:
+        if not isinstance(raw, dict) or key not in raw:
+            continue
+        try:
+            value = SettingsPatch.model_validate({key: raw[key]}).model_dump()[key]
+        except ValidationError:
+            value = None
+        if value is None:
+            skipped.append(f"setting {key}{where}")
+        else:
+            out[key] = value
+    return out
+
+
+def _clean_item(kind: str, raw: dict) -> dict:
+    if kind == "images":
+        upload = raw.get("kind") == "upload"
+        item = {"kind": "upload" if upload else "url", "name": "",
+                **(StoredFile if upload else ImageUrlItem).model_validate(raw).model_dump()}
+    else:
+        item = ITEM_MODELS[kind].model_validate(raw).model_dump()
+    if kind in ("texts", "images") and "weight" in raw:
+        item.update(WeightItem.model_validate(raw).model_dump())
+    if kind == "feeds":
+        gid = raw.get("guild_id")
+        item["guild_id"] = gid if isinstance(gid, str) and SNOWFLAKE.match(gid) else ""
+    return item
+
+
+def clean_settings(raw: dict) -> tuple[dict, list[str]]:
+    """Put settings from a backup through the same checks as the dashboard. Returns them and what was left out."""
+    skipped: list[str] = []
+    out = copy.deepcopy(DEFAULTS)
+    out.update(_clean_values(raw, [k for k in DEFAULTS if k not in LIST_KEYS and k != "guilds"], skipped))
+    for kind in LIST_KEYS:
+        if kind not in raw:
+            continue
+        out[kind], seen = [], set()
+        for n, entry in enumerate(raw[kind] if isinstance(raw[kind], list) else [], 1):
+            try:
+                item = _clean_item(kind, entry if isinstance(entry, dict) else {})
+            except ValidationError:
+                skipped.append(f"{kind} entry {n}")
+                continue
+            # IDs are kept because the list of switched-off sounds refers to them.
+            item_id = entry.get("id")
+            if not isinstance(item_id, str) or not re.match(r"^[\w-]{1,40}$", item_id) or item_id in seen:
+                item_id = new_id(kind[0])
+            seen.add(item_id)
+            out[kind].append({"id": item_id, **item})
+    guilds = raw.get("guilds")
+    for gid, overrides in (guilds.items() if isinstance(guilds, dict) else ()):
+        if SNOWFLAKE.match(gid):
+            values = _clean_values(overrides, GUILD_KEYS, skipped, f" for server {gid}")
+            if values:
+                out["guilds"][gid] = values
+    return out, skipped
+
+
+def open_backup(file: UploadFile) -> backup.Backup:
+    return backup.read(file.file, clean_settings, {"images": _sniff_image, "sounds": _sniff_sound})
 
 
 def create_app(manager: BotManager) -> FastAPI:
@@ -338,6 +420,46 @@ def create_app(manager: BotManager) -> FastAPI:
     async def delete_bot(rt: BotRuntime = Depends(runtime)):
         await manager.delete(rt.id)
         return {"deleted": rt.id}
+
+    # -- backups and copies ------------------------------------------------
+    @app.get("/api/bots/{bot_id}/backup")
+    async def download_backup(rt: BotRuntime = Depends(runtime)):
+        folder = tempfile.TemporaryDirectory(prefix="larpbot-backup-")
+        path = Path(folder.name) / "backup.zip"
+        try:
+            await asyncio.to_thread(backup.write, path, rt.meta["name"], rt.meta.get("autostart", True),
+                                    rt.store.snapshot(), rt.store.uploads_dir)
+        except BaseException:
+            folder.cleanup()
+            raise
+        return FileResponse(path, media_type="application/zip", filename=backup.filename(rt.meta["name"]),
+                            headers={"Cache-Control": "no-store"}, background=BackgroundTask(folder.cleanup))
+
+    @app.post("/api/bots/{bot_id}/clone")
+    async def clone_bot(body: BotClone, rt: BotRuntime = Depends(runtime)):
+        new, paused = await manager.clone(rt.id, body.name)
+        return {**new.info(), "paused_feeds": paused, "skipped": []}
+
+    @app.post("/api/bots/restore")
+    async def restore_new_bot(file: UploadFile = File(...), name: str = Form("", max_length=60),
+                              token: str = Form("", max_length=200)):
+        saved = await asyncio.to_thread(open_backup, file)
+        try:
+            rt, paused = await manager.restore_new(saved, name, token)
+        finally:
+            saved.close()
+        if rt.meta["token"]:
+            await rt.start()
+        return {**rt.info(), "paused_feeds": paused, "skipped": saved.skipped}
+
+    @app.post("/api/bots/{bot_id}/restore")
+    async def restore_bot(file: UploadFile = File(...), rt: BotRuntime = Depends(runtime)):
+        saved = await asyncio.to_thread(open_backup, file)
+        try:
+            paused = await manager.restore_into(rt.id, saved)
+        finally:
+            saved.close()
+        return {**rt.info(), "paused_feeds": paused, "skipped": saved.skipped}
 
     @app.post("/api/bots/{bot_id}/start")
     async def start_bot(rt: BotRuntime = Depends(runtime)):

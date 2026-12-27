@@ -632,6 +632,47 @@ $("#edit-form").addEventListener("submit", async e => {
   pollBots();
 });
 
+// ---------- backup, copy, restore ----------
+// Tell the person about anything that didn't come over as it was.
+function reportRestore(r) {
+  const notes = [];
+  if (r.paused_feeds) notes.push(`${r.paused_feeds} RSS feed(s) are paused, because another bot already posts them in the same channel.`);
+  if (r.skipped.length) notes.push(`Left out because they weren't usable:\n${r.skipped.slice(0, 15).join("\n")}`
+    + (r.skipped.length > 15 ? `\n…and ${r.skipped.length - 15} more` : ""));
+  if (notes.length) alert(notes.join("\n\n"));
+}
+$("#bot-backup").addEventListener("click", () => {
+  const b = current(); if (!b) return;
+  $("#restore-form").reset();
+  $("#backup-download").href = `/api/bots/${b.id}/backup`;
+  $("#clone-name").value = `${b.name.slice(0, 55)} copy`;
+  $("#backup-dialog").showModal();
+});
+$("#clone-form").addEventListener("submit", async e => {
+  e.preventDefault();
+  const btn = e.submitter; if (btn) btn.disabled = true;
+  try {
+    const created = await api("POST", `/api/bots/${botId}/clone`, { name: $("#clone-name").value.trim() });
+    $("#backup-dialog").close(); toast("Copied. Give the new bot its own token to start it.");
+    await pollBots(); await selectBot(created.id); reportRestore(created);
+  } catch (err) { fail(err); }
+  finally { if (btn) btn.disabled = false; }
+});
+$("#restore-form").addEventListener("submit", async e => {
+  e.preventDefault();
+  const b = current(), btn = e.submitter; if (!b) return;
+  if (!confirm(`Replace everything in “${b.name}” with this backup? Its current setup is saved to data/backups/ first.`)) return;
+  const fd = new FormData(); fd.append("file", $("#restore-file").files[0]);
+  if (btn) btn.disabled = true;
+  try {
+    const r = await api("POST", `/api/bots/${b.id}/restore`, fd);
+    $("#backup-dialog").close(); toast("Restored");
+    if (b.id === botId) await selectBot(b.id);
+    reportRestore(r);
+  } catch (err) { fail(err); }
+  finally { if (btn) btn.disabled = false; }
+});
+
 function openAdd() {
   $("#add-form").reset();
   $("#add-dialog").showModal(); $("#add-name").focus();
@@ -642,10 +683,16 @@ $("#add-form").addEventListener("submit", async e => {
   const name = $("#add-name").value.trim(), token = $("#add-token").value.trim();
   const btn = $("#add-submit"); btn.disabled = true;
   try {
-    const created = await api("POST", "/api/bots", { name, token, start: true });
+    const file = $("#add-backup").files[0];
+    let created;
+    if (file) {
+      const fd = new FormData(); fd.append("file", file); fd.append("name", name); fd.append("token", token);
+      created = await api("POST", "/api/bots/restore", fd);
+    } else created = await api("POST", "/api/bots", { name, token, start: true });
     toast("Bot added");
     $("#add-dialog").close();
     await pollBots(); await selectBot(created.id);
+    if (file) reportRestore(created);
   } catch (err) { fail(err); }
   finally { btn.disabled = false; }
 });
