@@ -1053,9 +1053,12 @@ function renderStats(st) {
       return el;
     }))) : null;
   const image = r => {
-    const src = /^https?:/.test(r.key) ? r.key : `/uploads/${botId}/${encodeURIComponent(r.key)}`;
+    // Uploads are counted by ID, because restoring a backup gives their files new names.
+    const upload = r.key.startsWith("upload:"), item = upload && settings?.images.find(i => `upload:${i.id}` === r.key);
+    if (upload && !item) return r.label; // deleted since
+    const src = upload ? `/uploads/${botId}/${encodeURIComponent(item.value)}` : r.key;
     const img = h("img", { src, alt: "", loading: "lazy", referrerpolicy: "no-referrer" });
-    img.addEventListener("error", () => img.remove()); // the image may have been deleted since
+    img.addEventListener("error", () => img.remove());
     return [img, r.label || r.key];
   };
   const blocks = [

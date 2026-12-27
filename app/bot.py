@@ -438,7 +438,7 @@ class LarpBot(discord.Client):
                 if path.is_file():
                     file = discord.File(path, filename=item.get("name") or item["value"])
                     summary.append(f"upload {item.get('name') or item['value']}")
-                    uses.append(("image", item["value"], item.get("name") or ""))
+                    uses.append(("image", f"upload:{item['id']}", item.get("name") or item["value"]))
                 else:
                     summary.append(f"missing upload {item['value']}")
 
