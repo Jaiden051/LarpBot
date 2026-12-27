@@ -33,6 +33,7 @@
       <button id="bot-restart" class="btn">restart</button>
       <a id="bot-invite" class="btn" target="_blank" rel="noopener noreferrer" hidden>invite</a>
       <button id="bot-edit" class="btn">name &amp; token</button>
+      <button id="bot-backup" class="btn">backup &amp; copy</button>
       <button id="bot-delete" class="btn danger">delete</button>
     </div>
   </div>
@@ -394,6 +395,7 @@
   <form id="add-form" method="dialog">
     <h2>Add a bot</h2>
     <label>Name<input id="add-name" maxlength="60" placeholder="e.g. Terry" required></label>
+    <label>Start from a backup (optional)<input id="add-backup" type="file" accept=".zip"></label>
     <label>Bot token<input id="add-token" type="password" autocomplete="off" spellcheck="false" placeholder="Paste the token (you can add it later)"></label>
     <details class="help"><summary>Where do I get a token?</summary>
       <ol>
@@ -422,6 +424,25 @@
       <button class="btn primary" value="ok">Save</button>
     </div>
   </form>
+</dialog>
+
+<dialog id="backup-dialog" class="dlg">
+  <h2>Backup &amp; copy</h2>
+  <p class="hint">Covers this bot's settings, per-server settings, lists, images and sounds. Its token and your AI API keys are never included.</p>
+  <h3>Download a backup</h3>
+  <a id="backup-download" class="btn primary" download>Download backup</a>
+  <h3>Copy into a new bot</h3>
+  <form id="clone-form" class="dlg-row">
+    <input id="clone-name" maxlength="60" aria-label="Name of the new bot" required>
+    <button class="btn primary">Make a copy</button>
+  </form>
+  <h3>Restore from a backup</h3>
+  <p class="hint">Replaces this bot's whole setup. It keeps its name and token. To restore into a new bot instead, use “+ add bot”.</p>
+  <form id="restore-form" class="dlg-row">
+    <input id="restore-file" type="file" accept=".zip" aria-label="Backup file" required>
+    <button class="btn primary">Restore</button>
+  </form>
+  <div class="row end"><button type="button" class="btn" data-close>Close</button></div>
 </dialog>
 
 <dialog id="ai-dialog" class="dlg">
