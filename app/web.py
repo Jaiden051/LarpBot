@@ -49,6 +49,7 @@ class SettingsPatch(BaseModel):
     mention_react: bool | None = None
     qa_enabled: bool | None = None
     watch_enabled: bool | None = None
+    allow_pings: bool | None = None
     direct_cooldown: int | None = Field(None, ge=0, le=86400)
     allowed_channels: list[str] | None = None
     blocked_channels: list[str] | None = None
@@ -88,6 +89,10 @@ class SettingsPatch(BaseModel):
 
 class TextItem(BaseModel):
     text: str = Field(min_length=1, max_length=2000)
+
+
+class WeightItem(BaseModel):
+    weight: float = Field(ge=0.001, le=100)
 
 
 class ImageUrlItem(BaseModel):
@@ -390,6 +395,11 @@ def create_app(manager: BotManager) -> FastAPI:
         if current["kind"] != "url":
             raise HTTPException(400, "Uploaded images can't be edited, only deleted and re-uploaded.")
         return _edit(rt, "images", item_id, {"value": body.value})
+
+    @r.put("/{kind}/{item_id}/weight")
+    async def set_weight(kind: Literal["texts", "images"], item_id: str, body: WeightItem,
+                         rt: BotRuntime = Depends(runtime)):
+        return _edit(rt, kind, item_id, {"weight": body.weight})
 
     @r.post("/images/upload")
     async def upload_image(file: UploadFile = File(...), rt: BotRuntime = Depends(runtime)):

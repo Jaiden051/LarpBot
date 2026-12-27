@@ -144,6 +144,8 @@
           <option value="both">Text + image</option>
         </select></div>
       <label class="check"><input type="checkbox" data-key="mention_react" class="setting"> Also react with a random emoji</label>
+      <label class="check"><input type="checkbox" data-key="allow_pings" class="setting"> Let this bot ping people</label>
+      <p class="hint">Off: tags in responses show up as names but notify nobody. On: <code>{mention}</code> and <code>&lt;@user ID&gt;</code> send a real ping. @everyone and roles are never pinged.</p>
       <div class="field-row"><label for="direct_cooldown">cooldown per user</label>
         <span class="numwrap"><input id="direct_cooldown" type="number" min="0" max="86400" data-key="direct_cooldown" class="setting num"><span>sec</span></span></div>
     </section>
@@ -222,7 +224,7 @@
     <p class="hint" id="lists-shared" hidden>These lists are shared by every server. RSS feeds and mirror settings below follow the server picked at the top.</p>
 
     <div class="pane" id="pane-texts">
-      <p class="hint">Use <code>{user}</code> for the author's name and <code>{channel}</code> for the channel name.</p>
+      <p class="hint">Use <code>{user}</code> for the author's name, <code>{mention}</code> to tag them and <code>{channel}</code> for the channel name. Tags only notify people when “Let this bot ping people” is on. The menu under each response sets how often it gets picked.</p>
       <form id="text-form" class="addbar">
         <input id="text-input" maxlength="2000" placeholder="add a response…" aria-label="New response" required>
         <button class="btn primary">add</button>
@@ -231,6 +233,7 @@
     </div>
 
     <div class="pane" id="pane-images" hidden>
+      <p class="hint">The menu under each image sets how often it gets picked.</p>
       <form id="image-form" class="addbar">
         <input id="image-input" type="url" placeholder="https://media.tenor.com/….gif" aria-label="Image URL" required>
         <button class="btn primary">add url</button>
@@ -256,7 +259,7 @@
     </div>
 
     <div class="pane" id="pane-qa" hidden>
-      <p class="hint">When a message matches a question, the bot replies with one of its answers at random. Matching ignores case and punctuation at the ends. “Contains” matches whole words anywhere in the message; “Exact” needs the whole message to match. <code>{user}</code> and <code>{channel}</code> work in answers.</p>
+      <p class="hint">When a message matches a question, the bot replies with one of its answers at random. Matching ignores case and punctuation at the ends. “Contains” matches whole words anywhere in the message; “Exact” needs the whole message to match. <code>{user}</code>, <code>{mention}</code> (tags them) and <code>{channel}</code> work in answers.</p>
       <form id="qa-form" class="qa-form">
         <div class="row wrap">
           <input id="qa-question" class="grow" maxlength="500" placeholder="Question, e.g. what's your favorite food" aria-label="Question" required>
@@ -271,7 +274,7 @@
     </div>
 
     <div class="pane" id="pane-watches" hidden>
-      <p class="hint">When a message @mentions one of these people, the bot replies with one of the answers at random. Replying to their message doesn't count, only a typed @mention does. Use <code>*</code> as the user ID to cover anyone without their own entry. <code>{target}</code> is the pinged person's name, <code>{user}</code> the person who pinged.</p>
+      <p class="hint">When a message @mentions one of these people, the bot replies with one of the answers at random. Replying to their message doesn't count, only a typed @mention does. Use <code>*</code> as the user ID to cover anyone without their own entry. <code>{target}</code> is the pinged person's name, <code>{user}</code> the person who pinged, and <code>{mention}</code> tags the person who pinged.</p>
       <form id="watch-form" class="qa-form">
         <div class="row wrap">
           <input id="watch-user" class="grow" maxlength="22" placeholder="User ID, or * for anyone" aria-label="User ID" required>

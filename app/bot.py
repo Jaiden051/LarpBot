@@ -34,13 +34,40 @@ def qa_matches(item: dict, content: str) -> bool:
     return re.search(r"(?<!\w)" + re.escape(q) + r"(?!\w)", content) is not None
 
 
+def pick_weighted(items: list[dict]) -> dict:
+    """A random text or image. An item with weight 0.1 comes up a tenth as often as one with weight 1."""
+    return random.choices(items, weights=[i.get("weight", 1) for i in items])[0]
+
+
 def pick_answer(item: dict, s: dict) -> str | None:
     """A random answer for a Q&A or watch entry: its own answers, or the text responses list."""
     if item.get("use_texts"):
-        pool = [t["text"] for t in s["texts"]]
-    else:
-        pool = item.get("answers") or []
+        return pick_weighted(s["texts"])["text"] if s["texts"] else None
+    pool = item.get("answers") or []
     return random.choice(pool) if pool else None
+
+
+def fill(template: str, s: dict, channel, author=None, target=None) -> tuple[str, discord.AllowedMentions]:
+    """Fill in a response's placeholders, and work out who it may ping.
+
+    Only people the response itself tags can be pinged: {mention}, or <@user id> written in it. Tags that
+    arrive through a filled-in name (someone nicknamed "<@123...>") don't count, nor do @everyone and roles.
+    """
+    values = {"{channel}": getattr(channel, "name", "")}
+    if author is not None:
+        values["{user}"] = author.display_name
+        values["{mention}"] = f"<@{author.id}>"
+    if target is not None:
+        values["{target}"] = target.display_name
+    ids: list[int] = []
+    if s["allow_pings"]:
+        ids = [int(i) for i in re.findall(r"<@!?(\d{15,22})>", template)]
+        if author is not None and "{mention}" in template:
+            ids.append(author.id)
+        ids = list(dict.fromkeys(ids))[:100]  # Discord accepts at most 100
+    text = re.sub(r"\{(?:user|mention|channel|target)\}", lambda m: values.get(m[0], m[0]), template)
+    return text, discord.AllowedMentions(everyone=False, roles=False, replied_user=False,
+                                         users=[discord.Object(i) for i in ids])
 
 
 class LarpBot(discord.Client):
@@ -187,11 +214,10 @@ class LarpBot(discord.Client):
         answer = pick_answer(item, s)
         if answer is None:
             return
-        answer = answer.replace("{user}", message.author.display_name)
-        answer = answer.replace("{channel}", getattr(message.channel, "name", ""))
+        answer, pings = fill(answer, s, message.channel, message.author)
         loc = where(message.channel)
         try:
-            await message.reply(answer, mention_author=False)
+            await message.reply(answer, mention_author=False, allowed_mentions=pings)
             self._last_mention[uid] = time.monotonic()
             self.activity_log.add("answer", f'Answered "{item["question"][:60]}" with "{answer[:80]}"',
                                   **loc, source="qa")
@@ -225,12 +251,10 @@ class LarpBot(discord.Client):
         answer = pick_answer(item, s)
         if answer is None:
             return
-        answer = (answer.replace("{target}", target.display_name)
-                        .replace("{user}", message.author.display_name)
-                        .replace("{channel}", getattr(message.channel, "name", "")))
+        answer, pings = fill(answer, s, message.channel, message.author, target)
         loc = where(message.channel)
         try:
-            await message.reply(answer, mention_author=False)
+            await message.reply(answer, mention_author=False, allowed_mentions=pings)
             self._last_mention[uid] = time.monotonic()
             self.activity_log.add("watch", f'{target.display_name} was pinged: "{answer[:80]}"',
                                   **loc, source="watch")
@@ -322,19 +346,17 @@ class LarpBot(discord.Client):
                       trigger: discord.Message | None = None, source: str = "random",
                       reply: bool = False) -> bool:
         parts: list[str] = []
+        pings = discord.AllowedMentions.none()
         file = None
         summary: list[str] = []
         kind = "image" if image else "text"
 
         if text and s["texts"]:
-            body = random.choice(s["texts"])["text"]
-            if trigger is not None:
-                body = body.replace("{user}", trigger.author.display_name)
-            body = body.replace("{channel}", getattr(channel, "name", ""))
+            body, pings = fill(pick_weighted(s["texts"])["text"], s, channel, trigger.author if trigger else None)
             parts.append(body)
             summary.append(f'"{body[:80]}"')
         if image and s["images"]:
-            item = random.choice(s["images"])
+            item = pick_weighted(s["images"])
             if item["kind"] == "url":
                 parts.append(item["value"])
                 summary.append(item["value"][:80])
@@ -352,7 +374,7 @@ class LarpBot(discord.Client):
                               ok=False, **loc, source=source)
             return False
         try:
-            kwargs = {"content": "\n".join(parts) or None}
+            kwargs = {"content": "\n".join(parts) or None, "allowed_mentions": pings}
             if file is not None:
                 kwargs["file"] = file
             if trigger is not None and (reply or s.get("reply_to_message")):
