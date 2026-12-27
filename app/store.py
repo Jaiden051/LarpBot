@@ -47,6 +47,15 @@ DEFAULTS: dict = {
     # RSS / Atom feeds posted into channels.
     "rss_enabled": True,
     "rss_interval": 10,        # minutes between checks of each feed (whole bot, not per server)
+    # AI replies. The service, API key and model are shared by all bots and live in larpbot.json.
+    "ai_enabled": False,
+    "ai_mentions": True,       # answer pings of the bot with AI
+    "ai_random_share": 25.0,   # percent of random text replies written by AI instead of picked from the list
+    "ai_personality": "",
+    "ai_use_texts": True,      # show the model some of the text responses as style examples
+    "ai_context": 10,          # earlier messages in the channel the model gets to see
+    "ai_max_chars": 300,
+    "ai_daily_limit": 100,     # AI replies per day (whole bot, not per server)
     # Texts and images can carry a "weight": how often they get picked next to the others (missing = 1).
     "texts": [
         {"id": "t-default-1", "text": "lol"},
@@ -73,8 +82,9 @@ DEFAULTS: dict = {
 
 LIST_KEYS = ("texts", "images", "reactions", "qa", "watches", "sounds", "feeds")
 # Settings a server can override. Content lists are shared by every server; rss_interval drives one
-# loop for the whole bot.
-GUILD_KEYS = tuple(k for k in DEFAULTS if k not in LIST_KEYS and k not in ("guilds", "rss_interval"))
+# loop for the whole bot, and ai_daily_limit is one count for the whole bot.
+GUILD_KEYS = tuple(k for k in DEFAULTS if k not in LIST_KEYS
+                   and k not in ("guilds", "rss_interval", "ai_daily_limit"))
 
 
 def new_id(prefix: str) -> str:

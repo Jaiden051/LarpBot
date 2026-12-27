@@ -12,6 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from . import config
+from .ai import PROVIDERS
 from .feeds import STATE_FILE, FeedState
 from .manager import BotManager, BotRuntime
 from .store import GUILD_KEYS, new_id
@@ -69,6 +70,14 @@ class SettingsPatch(BaseModel):
     voice_muted_sounds: list[str] | None = Field(None, max_length=1000)
     rss_enabled: bool | None = None
     rss_interval: int | None = Field(None, ge=5, le=1440)
+    ai_enabled: bool | None = None
+    ai_mentions: bool | None = None
+    ai_random_share: float | None = Field(None, ge=0, le=100)
+    ai_personality: str | None = Field(None, max_length=4000)
+    ai_use_texts: bool | None = None
+    ai_context: int | None = Field(None, ge=0, le=50)
+    ai_max_chars: int | None = Field(None, ge=50, le=1900)
+    ai_daily_limit: int | None = Field(None, ge=0, le=100000)
 
     _ids = field_validator("allowed_channels", "blocked_channels", "voice_allowed_channels",
                            "voice_blocked_channels")(
@@ -231,6 +240,25 @@ class BotUpdate(BaseModel):
     autostart: bool | None = None
 
 
+class AIServiceUpdate(BaseModel):
+    provider: str
+    url: str = Field("", max_length=500)
+    key: str = Field("", max_length=500)    # empty keeps the saved key
+    model: str = Field("", max_length=200)  # empty uses the service's suggested model
+    forget_key: bool = False
+
+    @field_validator("provider")
+    @classmethod
+    def _provider(cls, v: str) -> str:
+        if v not in PROVIDERS:
+            raise ValueError("Pick an AI service from the list")
+        return v
+
+
+class AITry(BaseModel):
+    message: str = Field(min_length=1, max_length=2000)
+
+
 def create_app(manager: BotManager) -> FastAPI:
     app = FastAPI(title="LarpBot dashboard", docs_url="/api/docs", redoc_url=None)
 
@@ -263,6 +291,25 @@ def create_app(manager: BotManager) -> FastAPI:
     @app.get("/api/meta")
     async def meta():
         return {"password_set": bool(config.DASHBOARD_PASSWORD)}
+
+    # -- AI service (shared by every bot) ----------------------------------
+    @app.get("/api/ai")
+    async def ai_info():
+        return manager.ai.info()
+
+    @app.put("/api/ai")
+    async def ai_update(body: AIServiceUpdate):
+        manager.ai.update(body.provider, url=body.url, key=body.key, model=body.model, forget_key=body.forget_key)
+        return manager.ai.info()
+
+    @app.get("/api/ai/models")
+    async def ai_models():
+        return await manager.ai.list_models()
+
+    @app.post("/api/ai/test")
+    async def ai_test():
+        await manager.ai.complete([{"role": "user", "content": "Reply with the word: ready"}])
+        return {"ok": True}
 
     # -- bot management ----------------------------------------------------
     def runtime(bot_id: str) -> BotRuntime:
@@ -368,6 +415,12 @@ def create_app(manager: BotManager) -> FastAPI:
         if rt.client is not None:
             rt.client.voice.poke()
         return settings_view(rt, gid)
+
+    @r.post("/ai-reply")
+    async def ai_reply(body: AITry, guild: str | None = None, rt: BotRuntime = Depends(runtime)):
+        """Try the personality from the dashboard. Nothing is sent to Discord, but it counts towards the daily limit."""
+        s = rt.store.effective(scope_id(guild))
+        return {"reply": await rt.ai.reply(s, rt.meta["name"], [("Someone", body.message)])}
 
     def _edit(rt: BotRuntime, kind: str, item_id: str, changes: dict):
         item = rt.store.update_item(kind, item_id, changes)

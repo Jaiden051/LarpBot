@@ -1,4 +1,5 @@
 """The Discord side of LarpBot (one instance per bot): random replies, images and reactions."""
+import contextlib
 import logging
 import random
 import re
@@ -7,6 +8,7 @@ import time
 import discord
 
 from .activity import ActivityLog, where
+from .ai import AIError, AIResponder
 from .feeds import FeedRelay
 from .store import Store
 from .voice import VoiceAutopilot
@@ -71,12 +73,14 @@ def fill(template: str, s: dict, channel, author=None, target=None) -> tuple[str
 
 
 class LarpBot(discord.Client):
-    def __init__(self, store: Store, activity: ActivityLog):
+    def __init__(self, store: Store, activity: ActivityLog, ai: AIResponder):
         intents = discord.Intents.default()
         intents.message_content = True  # privileged: enable in the Developer Portal
         super().__init__(intents=intents, allowed_mentions=discord.AllowedMentions.none())
         self.store = store
         self.activity_log = activity
+        self.ai = ai
+        self._ai_problem = ("", 0.0)               # last AI failure logged, and when
         self.status_text = "starting"
         self.last_error: str | None = None
         self._last_global: dict[int, float] = {}   # per server
@@ -176,11 +180,18 @@ class LarpBot(discord.Client):
             if await self.do_reaction(message, s, source="random") and s["cooldown_reactions"]:
                 acted = True
 
-        want_text = bool(s["texts"]) and roll(s["text_chance"])
+        ai_share = s["ai_random_share"] if self.ai_may_answer(message, s) else 0
+        want_text = bool(s["texts"] or ai_share) and roll(s["text_chance"])
         want_image = bool(s["images"]) and roll(s["image_chance"])
         if (want_text or want_image) and cooldown_ok:
-            if await self.do_send(message.channel, s, text=want_text, image=want_image,
-                                  trigger=message, source="random"):
+            body = None
+            if want_text and roll(ai_share):
+                self.mark_cooldown(gid, cid)  # now, so nothing else goes out while the AI is writing
+                body = await self.ai_text(message, s)
+            want_text = want_text and bool(body or s["texts"])
+            if (want_text or want_image) and await self.do_send(
+                    message.channel, s, text=want_text, image=want_image, trigger=message, source="random",
+                    ai_body=body):
                 acted = True
 
         if acted:
@@ -268,6 +279,17 @@ class LarpBot(discord.Client):
         now = time.monotonic()
         if not self.direct_cooldown_ok(s, uid):
             return
+        if s["ai_mentions"] and self.ai_may_answer(message, s):
+            self._last_mention[uid] = now  # now, so more pings don't pile up while the AI is writing
+            with contextlib.suppress(discord.HTTPException):
+                await message.channel.typing()
+            body = await self.ai_text(message, s)
+            if body:
+                if s["mention_react"] and s["reactions"]:
+                    await self.do_reaction(message, s, source="mention")
+                await self.do_send(message.channel, s, text=True, image=False, trigger=message,
+                                   source="mention", reply=True, ai_body=body)
+                return
         action = s["mention_action"]
         if action == "random":
             options = [k for k in ("text", "image") if s[k + "s"]]
@@ -285,6 +307,48 @@ class LarpBot(discord.Client):
             acted = await self.do_reaction(message, s, source="mention")
         if acted:
             self._last_mention[uid] = now
+
+    # -- AI ----------------------------------------------------------------
+    @staticmethod
+    def ai_may_answer(message: discord.Message, s: dict) -> bool:
+        """AI only answers people, so two bots can't keep each other talking on your bill."""
+        return s["ai_enabled"] and not message.author.bot and not message.webhook_id
+
+    async def ai_text(self, message: discord.Message, s: dict) -> str | None:
+        """An AI reply to this message, or None if there isn't one and a normal response should go out."""
+        me = message.guild.me if message.guild else None
+        try:
+            text = await self.ai.reply(s, me.display_name if me else self.user.name,
+                                       await self.ai_turns(message, s["ai_context"]))
+            self._ai_problem = ("", 0.0)
+            return text
+        except AIError as exc:
+            # Log a repeating problem every 10 minutes instead of on every message.
+            last, when = self._ai_problem
+            if str(exc) != last or time.monotonic() - when > 600:
+                self._ai_problem = (str(exc), time.monotonic())
+                self.activity_log.add("ai", f"No AI reply, using the normal responses. {exc}", ok=False,
+                                      **where(message.channel), source="ai")
+            return None
+
+    async def ai_turns(self, message: discord.Message, limit: int) -> list[tuple[str | None, str]]:
+        """The recent chat, oldest first, ending with the message to answer."""
+        history: list[discord.Message] = []
+        if limit:
+            with contextlib.suppress(discord.HTTPException):  # e.g. no Read Message History permission
+                history = [m async for m in message.channel.history(limit=limit, before=message)]
+                history.reverse()
+            replied_to = message.reference and message.reference.resolved
+            if isinstance(replied_to, discord.Message) and all(m.id != replied_to.id for m in history):
+                history.insert(0, replied_to)
+        turns = []
+        for m in [*history, message]:
+            text = m.clean_content.strip()[:2000 if m is message else 500]
+            if m.attachments:
+                text = f"{text} [sent a file]".strip()
+            if text or m is message:
+                turns.append((None if m.author.id == self.user.id else m.author.display_name, text or "[no text]"))
+        return turns
 
     # -- reaction mirroring ------------------------------------------------
     async def on_raw_reaction_add(self, payload: discord.RawReactionActionEvent):
@@ -344,14 +408,19 @@ class LarpBot(discord.Client):
 
     async def do_send(self, channel, s: dict, *, text: bool, image: bool,
                       trigger: discord.Message | None = None, source: str = "random",
-                      reply: bool = False) -> bool:
+                      reply: bool = False, ai_body: str | None = None) -> bool:
+        """Send a text and/or an image. ai_body is a text the AI wrote: it's sent as is and never pings anyone."""
         parts: list[str] = []
         pings = discord.AllowedMentions.none()
         file = None
         summary: list[str] = []
         kind = "image" if image else "text"
 
-        if text and s["texts"]:
+        if text and ai_body:
+            kind = "ai"
+            parts.append(ai_body)
+            summary.append(f'"{ai_body[:80]}"')
+        elif text and s["texts"]:
             body, pings = fill(pick_weighted(s["texts"])["text"], s, channel, trigger.author if trigger else None)
             parts.append(body)
             summary.append(f'"{body[:80]}"')

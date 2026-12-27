@@ -346,3 +346,17 @@ html.reduce-motion *, html.reduce-motion *::before, html.reduce-motion *::after,
   animation: none !important; transition: none !important;
 }
 html.reduce-motion .pressed { transform: none !important; }
+
+/* ---------- ai replies ---------- */
+#ai-panel .stack textarea { font-family: inherit; font-size: 16px; }
+#ai-panel .addbar { margin-top: 14px; }
+.ai-service { min-height: 44px; flex-wrap: nowrap; }
+.ai-service > span { min-width: 0; overflow-wrap: anywhere; }
+.dim { color: var(--muted); }
+.ai-reply { margin: 10px 0 0; padding: 10px 12px; border-left: 3px solid var(--accent); overflow-wrap: anywhere; white-space: pre-wrap; }
+.ai-reply.bad { border-color: #ff6b5b; color: #ff6b5b; }
+.dlg .hint { color: #fff; }
+.dlg a { color: #fff; }
+.dlg select { width: 100%; }
+#ai-result { padding: 10px 12px; background: rgba(0,0,0,.35); overflow-wrap: anywhere; }
+#ai-result.bad { border-left: 4px solid #fff; }
